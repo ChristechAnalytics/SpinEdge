@@ -1,11 +1,12 @@
 # SpinEdge
 
-Table tennis match analytics. SpinEdge estimates win probabilities and
-compares them with bookmaker odds.
+Table tennis for fans. Follow players, pick match winners, and see how your
+calls compare with SpinEdge's predictions, which come from a rating model
+trained on past results. The app has no betting features and shows no odds;
+odds are only used behind the scenes as one of the model's inputs.
 
-**v1 goal:** find out whether a model can produce well-calibrated
-probabilities and find value against bookmaker closing odds. Platform
-features come after that question has an honest answer.
+**Goal:** give fans a reason to come back every day (pick, follow, score)
+and win their trust with honest, calibrated predictions they can check.
 
 ## Status
 
@@ -16,6 +17,7 @@ features come after that question has an honest answer.
 | 3 | LightGBM + calibration, walk-forward backtest, betting simulation | ✅ done (reports: [real data](backend/reports/setka_2022/backtest.md), [synthetic](backend/reports/synthetic/backtest.md)) |
 | 3.5 | LLM analyst layer (Gemini or Claude): structured, cached, logged analyses + adjustment toggle | ✅ built; first live run pending |
 | 4 | FastAPI endpoints and Next.js dashboard (incl. "Analyst view" panel) | ✅ first version (Docker setup still to update) |
+| Fan app | Picks game, follows, rankings, scorecard, accuracy page, odds-free AI previews ([journey](frontend/README.md#the-fans-journey)) | ✅ built |
 | Live | Real fixtures, odds and results from the OddsPapi free plan, with a forward-test track record | ✅ built; needs a free key ([how](backend/README.md#live-data-oddspapi-free-plan)) |
 
 ## Repository layout

@@ -3,13 +3,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
+import { ToastProvider } from "@/components/toast";
+
 let browserQueryClient: QueryClient | undefined;
 
 function makeClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        // The dataset is fixed while the API runs, so cached data stays valid for a while.
+        // The API reloads its data only on restart, so cached data stays valid for a while.
         staleTime: 60_000,
         retry: (count, error) => count < 1 && !(error instanceof Error && "status" in error && error.status === 404),
         refetchOnWindowFocus: false,
@@ -26,5 +28,9 @@ function getQueryClient() {
 }
 
 export function Providers({ children }: { children: ReactNode }) {
-  return <QueryClientProvider client={getQueryClient()}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={getQueryClient()}>
+      <ToastProvider>{children}</ToastProvider>
+    </QueryClientProvider>
+  );
 }

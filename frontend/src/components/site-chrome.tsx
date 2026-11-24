@@ -1,17 +1,25 @@
 "use client";
 
-import { Activity, Moon, Sun } from "lucide-react";
+import { Activity, CalendarDays, Home, Moon, Sun, Target, Trophy, Users, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useSyncExternalStore } from "react";
 
+import { useHealth, useScoredPicks } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
 const NAV = [
-  { href: "/", label: "Matches" },
-  { href: "/track-record", label: "Track record" },
-  { href: "/about", label: "Methodology" },
+  { href: "/", label: "Home", icon: Home },
+  { href: "/matches", label: "Matches", icon: CalendarDays },
+  { href: "/players", label: "Players", icon: Users },
+  { href: "/me", label: "My picks", icon: Trophy },
+  { href: "/accuracy", label: "Accuracy", icon: Target },
 ];
+
+function isActive(href: string, path: string | null) {
+  if (path === null) return false;
+  return href === "/" ? path === "/" : path.startsWith(href);
+}
 
 function subscribe(onChange: () => void) {
   const observer = new MutationObserver(onChange);
@@ -36,33 +44,45 @@ function ThemeToggle() {
           localStorage.setItem("theme", next);
         } catch {}
       }}
-      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-text-2 hover:bg-surface-2 hover:text-text"
+      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-text-2 hover:bg-surface-2 hover:text-text"
       aria-label={`Switch to ${next} mode`}
       title={`Switch to ${next} mode`}
     >
-      {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+      {theme === "dark" ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
     </button>
   );
 }
 
-function NavLinks({ path }: { path: string | null }) {
+function PendingBadge({ className }: { className?: string }) {
+  const { card, ready } = useScoredPicks();
+  if (!ready || card.pending === 0) return null;
   return (
-    <nav className="flex items-center gap-1 overflow-x-auto text-sm" aria-label="Main">
+    <span
+      className={cn("tabular rounded-full bg-accent px-1.5 text-[10px] font-semibold leading-4 text-accent-fg", className)}
+      aria-label={`${card.pending} picks waiting for a result`}
+    >
+      {card.pending}
+    </span>
+  );
+}
+
+function DesktopNav({ path }: { path: string | null }) {
+  return (
+    <nav className="hidden items-center gap-1 text-sm md:flex" aria-label="Main">
       {NAV.map((item) => {
-        const active =
-          path !== null &&
-          (item.href === "/" ? path === "/" || path.startsWith("/matches") : path.startsWith(item.href));
+        const active = isActive(item.href, path);
         return (
           <Link
             key={item.href}
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "whitespace-nowrap rounded-md px-3 py-1.5",
-              active ? "bg-surface-2 text-text" : "text-text-2 hover:text-text",
+              "inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5",
+              active ? "bg-surface-2 font-medium text-text" : "text-text-2 hover:text-text",
             )}
           >
             {item.label}
+            {item.href === "/me" && <PendingBadge />}
           </Link>
         );
       })}
@@ -70,44 +90,137 @@ function NavLinks({ path }: { path: string | null }) {
   );
 }
 
-function ActiveNavLinks() {
+function MobileNav({ path }: { path: string | null }) {
+  return (
+    <nav
+      aria-label="Main"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+    >
+      <ul className="mx-auto grid max-w-md grid-cols-5">
+        {NAV.map((item) => {
+          const active = isActive(item.href, path);
+          const Icon = item.icon;
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "relative flex flex-col items-center gap-0.5 py-2 text-[11px]",
+                  active ? "font-medium text-accent" : "text-text-3",
+                )}
+              >
+                <Icon className="h-5 w-5" aria-hidden />
+                {item.label}
+                {item.href === "/me" && <PendingBadge className="absolute right-[22%] top-1" />}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+function ActiveNav() {
   // The current URL is request-time data under Cache Components; this runs inside <Suspense>.
-  return <NavLinks path={usePathname()} />;
+  const path = usePathname();
+  return (
+    <>
+      <DesktopNav path={path} />
+      <MobileNav path={path} />
+    </>
+  );
+}
+
+function DatasetChip() {
+  const { data } = useHealth();
+  if (!data) return null;
+  const synthetic = data.dataset.toLowerCase().includes("synthetic");
+  return (
+    <span
+      className={cn(
+        "hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs sm:inline-flex",
+        synthetic ? "bg-warning/15 text-text" : "bg-surface-2 text-text-2",
+      )}
+      title={data.dataset}
+    >
+      <span
+        className={cn("h-1.5 w-1.5 rounded-full", data.live ? "animate-pulse bg-good" : synthetic ? "bg-warning" : "bg-text-3")}
+        aria-hidden
+      />
+      {data.live ? "Live data" : synthetic ? "Demo data" : data.dataset}
+    </span>
+  );
 }
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
+    <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold text-text">
-          <Activity className="h-5 w-5 text-accent" aria-hidden />
+        <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight text-text">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-accent-fg">
+            <Activity className="h-4 w-4" aria-hidden />
+          </span>
           SpinEdge
         </Link>
-        <Suspense fallback={<NavLinks path={null} />}>
-          <ActiveNavLinks />
+        <Suspense fallback={<DesktopNav path={null} />}>
+          <ActiveNav />
         </Suspense>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          <DatasetChip />
           <ThemeToggle />
         </div>
       </div>
+      <OfflineBanner />
     </header>
+  );
+}
+
+function OfflineBanner() {
+  const { error, refetch, isFetching } = useHealth();
+  if (!error) return null;
+  return (
+    <div role="alert" className="border-t border-border bg-surface-2">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
+        <WifiOff className="h-4 w-4 text-text-3" aria-hidden />
+        <span className="text-text">Match data is unavailable right now.</span>
+        <span className="hidden text-text-3 sm:inline">Running SpinEdge yourself? Start the backend with `spinedge serve`.</span>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="ml-auto cursor-pointer font-medium text-accent hover:underline disabled:opacity-50"
+        >
+          {isFetching ? "Retrying…" : "Retry"}
+        </button>
+      </div>
+    </div>
   );
 }
 
 export function SiteFooter() {
   return (
-    <footer className="mt-12 border-t border-border">
-      <div className="mx-auto max-w-6xl space-y-2 px-4 py-6 text-xs text-text-3">
-        <p>
-          <strong className="text-text-2">Probabilities, not certainties.</strong> SpinEdge estimates win
-          chances; no match outcome is ever guaranteed. Analyst views are AI-generated and may be wrong.
-          Nothing here is betting advice.
-        </p>
-        <p>
-          <strong className="text-text-2">Gamble responsibly.</strong> Betting involves financial risk. Only
-          stake what you can afford to lose. If gambling stops being fun, get help from a support service in
-          your country (for example BeGambleAware in the UK or 1-800-GAMBLER in the US). 18+.
-        </p>
+    <footer className="mt-16 border-t border-border pb-20 md:pb-0">
+      <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 text-sm sm:grid-cols-[1fr_auto]">
+        <div className="space-y-2 text-text-3">
+          <p>
+            <strong className="font-medium text-text-2">Probabilities, not certainties.</strong> SpinEdge estimates who is
+            likely to win; upsets happen. Match previews are AI-generated and can be wrong.
+          </p>
+          <p>Your picks and followed players are saved on this device only. No account needed.</p>
+        </div>
+        <nav aria-label="Footer" className="flex gap-4 text-text-2 sm:flex-col sm:gap-1.5 sm:text-right">
+          <Link href="/about" className="hover:text-text">
+            How it works
+          </Link>
+          <Link href="/accuracy" className="hover:text-text">
+            Accuracy
+          </Link>
+          <Link href="/me#settings" className="hover:text-text">
+            Settings
+          </Link>
+        </nav>
       </div>
     </footer>
   );

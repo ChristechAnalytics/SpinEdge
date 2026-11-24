@@ -274,3 +274,12 @@ def test_fan_preview_prompt_contains_no_odds(
     user_part = prompts[0].split("<match_data>")[1]
     assert '"market": null' in user_part
     assert "odds_a" not in user_part and "bookmaker" not in user_part.lower()
+
+
+def test_track_record_confidence_bands_and_rating_calibration(client: TestClient) -> None:
+    body = client.get("/track-record").json()
+    models = {b["model"] for b in body["calibration"]}
+    assert {"lgbm", "elo"} <= models
+    bands = body["confidence_bands"]
+    assert bands and sum(b["matches"] for b in bands) == body["matches"]
+    assert all(0.5 <= b["predicted"] <= 1 and 0 <= b["favourite_won"] <= 1 for b in bands)

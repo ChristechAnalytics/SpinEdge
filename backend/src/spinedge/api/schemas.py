@@ -212,6 +212,19 @@ class TrackRecord(BaseModel):
     roi: list[RoiPoint]
     betting: BettingSummary | None
     history: list[HistoryRow]
+    confidence_bands: list[ConfidenceBand] = Field(default_factory=list)
+
+
+class ConfidenceBand(BaseModel):
+    """Matches where SpinEdge gave its favourite between ``low`` and ``high``."""
+
+    low: float
+    high: float
+    matches: int
+    predicted: float
+    """Average probability SpinEdge gave its favourite in this band."""
+    favourite_won: float
+    """Share of these matches the favourite actually won."""
 
 
 class AnalystResponse(BaseModel):

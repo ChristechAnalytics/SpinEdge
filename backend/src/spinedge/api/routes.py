@@ -496,7 +496,7 @@ def _compute_track_record(store: DataStore, settings: Settings) -> s.TrackRecord
                 ece=m["ece"],
             )
         )
-        if name in ("lgbm", "market_close" if has_market else "elo"):
+        if name in ("lgbm", "elo") or (name == "market_close" and has_market):
             for b in calibration_table(done[col], y).to_dict("records"):
                 calibration.append(
                     s.CalibrationBin(
@@ -532,6 +532,8 @@ def _compute_track_record(store: DataStore, settings: Settings) -> s.TrackRecord
                 for t, v, n in zip(cum.index, cum.to_numpy(), counts.to_numpy(), strict=True)
             ]
 
+    bands = _confidence_bands(done) if "p_lgbm" in done and not done.empty else []
+
     recent = done.sort_values("start_time", ascending=False).head(history_limit)
     history = []
     for raw_id, r in recent.iterrows():
@@ -558,7 +560,34 @@ def _compute_track_record(store: DataStore, settings: Settings) -> s.TrackRecord
         roi=roi_points,
         betting=betting,
         history=history,
+        confidence_bands=bands,
     )
+
+
+BANDS = ((0.5, 0.6), (0.6, 0.7), (0.7, 0.8), (0.8, 0.9), (0.9, 1.01))
+
+
+def _confidence_bands(done: pd.DataFrame) -> list[s.ConfidenceBand]:
+    """How often SpinEdge's favourite won, by how strongly it was favoured."""
+    p = done["p_lgbm"].astype(float)
+    fav_p = p.where(p >= 0.5, 1 - p)
+    fav_won = (done["a_won"] == 1).where(p >= 0.5, done["a_won"] == 0)
+    out = []
+    for lo, hi in BANDS:
+        mask = (fav_p >= lo) & (fav_p < hi)
+        n = int(mask.sum())
+        if n == 0:
+            continue
+        out.append(
+            s.ConfidenceBand(
+                low=lo,
+                high=min(hi, 1.0),
+                matches=n,
+                predicted=float(fav_p[mask].mean()),
+                favourite_won=float(fav_won[mask].mean()),
+            )
+        )
+    return out
 
 
 # --- analyst -----------------------------------------------------------------------

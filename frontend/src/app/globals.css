@@ -6,8 +6,8 @@
 /*
  * Design tokens. Chart series colours come from the validated reference palette
  * (fixed categorical order; dark mode uses its own selected steps, not a flip).
- * Each entity keeps its colour everywhere: model = series-1, closing market =
- * series-2, Elo = series-3, opening market = series-4.
+ * Each entity keeps its colour everywhere: player A = series-1, player B =
+ * series-2, SpinEdge model = series-1 in charts, rating-only (Elo) = series-3.
  */
 :root,
 [data-theme="light"] {
@@ -86,6 +86,10 @@
   --color-serious: var(--serious);
   --color-critical: var(--critical);
   --color-ai: var(--ai);
+  --color-player-a: var(--series-1);
+  --color-player-b: var(--series-2);
+  --color-series-5: var(--series-5);
+  --color-series-6: var(--series-6);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -98,4 +102,39 @@ body {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* Entrance motion (toasts, reveals). Respects reduced-motion settings. */
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-in {
+  animation: enter 180ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-in {
+    animation: none;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Hide scrollbars on horizontal chip rows while keeping them scrollable. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

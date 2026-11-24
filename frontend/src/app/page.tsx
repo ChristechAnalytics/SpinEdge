@@ -1,5 +1,5 @@
-import { MatchesDashboard } from "./matches-dashboard";
+import { HomeView } from "./home";
 
-export default function Home() {
-  return <MatchesDashboard />;
+export default function HomePage() {
+  return <HomeView />;
 }

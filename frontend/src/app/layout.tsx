@@ -11,7 +11,7 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 
 export const metadata: Metadata = {
   title: { default: "SpinEdge", template: "%s · SpinEdge" },
-  description: "Table tennis win probabilities compared with bookmaker odds.",
+  description: "Follow table tennis players, pick match winners and see how your calls compare with SpinEdge's predictions.",
 };
 
 // Dark mode first: default to dark, then apply a saved choice before the first paint.
@@ -31,7 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col">
         <Providers>
           <SiteHeader />
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:py-8">{children}</main>
           <SiteFooter />
         </Providers>
       </body>

@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  redirects() {
+    return [{ source: "/track-record", destination: "/accuracy", permanent: true }];
+  },
   turbopack: {
     rules: {
       "*.css": {
