@@ -27,11 +27,17 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000"
 
     # --- LLM analyst (Phase 3.5) ---
+    llm_provider: Literal["gemini", "anthropic"] = "gemini"
+    """Which API writes the analyst view."""
+    gemini_api_key: SecretStr | None = Field(default=None, alias="GEMINI_API_KEY")
+    """Read from GEMINI_API_KEY (environment or backend/.env)."""
     anthropic_api_key: SecretStr | None = Field(default=None, alias="ANTHROPIC_API_KEY")
     """Read from ANTHROPIC_API_KEY (environment or backend/.env). When unset, the SDK's
     own credential chain is used (e.g. an ``ant auth login`` profile)."""
-    llm_model: str = "claude-opus-5-5"
+    llm_model: str | None = None
+    """Model id; empty means the provider default (gemini-3.8-flash / claude-opus-5-5)."""
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    """Claude effort level (Gemini uses its model default)."""
     llm_prompt_version: str = "v1"
     llm_adjustment: Literal["off", "on"] = "off"
     """Apply the analyst's suggested adjustment to displayed probabilities. Keep this
@@ -51,6 +57,13 @@ class Settings(BaseSettings):
             if raw and raw != ":memory:" and not Path(raw).is_absolute():
                 return prefix + (BACKEND_DIR / raw).as_posix()
         return self.database_url
+
+    @property
+    def llm_api_key(self) -> str | None:
+        """API key for the selected provider (None lets the SDK find credentials itself)."""
+        secret = self.gemini_api_key if self.llm_provider == "gemini" else self.anthropic_api_key
+        value = secret.get_secret_value().strip() if secret else ""
+        return value or None
 
     @property
     def cors_origin_list(self) -> list[str]:

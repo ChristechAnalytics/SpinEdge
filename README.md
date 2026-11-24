@@ -14,7 +14,7 @@ features come after that question has an honest answer.
 | 1 | Data layer: schema, CSV importer, synthetic data | ✅ done |
 | 2 | Elo ratings and leakage-safe features | ✅ done |
 | 3 | LightGBM + calibration, walk-forward backtest, betting simulation | ✅ done (reports: [real data](backend/reports/setka_2022/backtest.md), [synthetic](backend/reports/synthetic/backtest.md)) |
-| 3.5 | LLM analyst layer (Claude API): structured, cached, logged analyses + adjustment toggle | ✅ built; evaluation run needs an API key |
+| 3.5 | LLM analyst layer (Gemini or Claude): structured, cached, logged analyses + adjustment toggle | ✅ built; first live run pending |
 | 4 | FastAPI endpoints and Next.js dashboard (incl. "Analyst view" panel) | next |
 
 ## Repository layout

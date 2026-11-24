@@ -19,6 +19,7 @@ from spinedge.analyst.adjust import adjusted_probability, evaluate_adjustment, f
 from spinedge.analyst.client import AnalystClient
 from spinedge.analyst.context import build_context, market_context
 from spinedge.analyst.prompts import input_hash, load_template
+from spinedge.analyst.providers import AnthropicProvider, GeminiProvider
 from spinedge.analyst.schemas import AnalystView, output_json_schema
 from spinedge.analyst.service import AnalystService, view_of
 from spinedge.db.models import AnalysisStatus, Competition, Match, Player
@@ -209,7 +210,8 @@ class FakeMessages:
 
 
 def _client(fake: FakeMessages) -> AnalystClient:
-    return AnalystClient(fake, load_template("v1"), model="claude-opus-5-5", effort="medium")
+    provider = AnthropicProvider(fake, model="claude-opus-5-5", effort="medium")
+    return AnalystClient(provider, load_template("v1"))
 
 
 def test_request_shape() -> None:
@@ -327,3 +329,110 @@ def test_evaluate_adjustment_verdicts() -> None:
     assert not evaluate_adjustment(harmful).improves
     result = evaluate_adjustment(none)
     assert not result.improves and result.n_adjusted == 0 and "off" in result.verdict().lower()
+
+
+# --- Gemini provider (real google-genai response/error objects, no network) -----
+
+
+def _gemini_response(text: str = "", finish: str = "STOP", blocked: str | None = None) -> Any:
+    from google.genai import types
+
+    feedback = (
+        types.GenerateContentResponsePromptFeedback(block_reason=blocked) if blocked else None
+    )
+    candidates = (
+        []
+        if blocked
+        else [
+            types.Candidate(
+                content=types.Content(parts=[types.Part(text=text)], role="model"),
+                finish_reason=finish,
+            )
+        ]
+    )
+    return types.GenerateContentResponse(
+        candidates=candidates,
+        prompt_feedback=feedback,
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=1300, candidates_token_count=500
+        ),
+        model_version="gemini-3.8-flash",
+        response_id="resp_1",
+    )
+
+
+class FakeModels:
+    """Stands in for ``genai.Client().models``: returns or raises queued items."""
+
+    def __init__(self, *items: Any) -> None:
+        self.items = list(items)
+        self.calls: list[dict[str, Any]] = []
+
+    def generate_content(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        item = self.items.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _gemini(fake: FakeModels) -> tuple[AnalystClient, GeminiProvider, list[float]]:
+    provider = GeminiProvider(fake, model="gemini-3.8-flash")
+    waits: list[float] = []
+    provider.sleep = waits.append  # type: ignore[assignment]
+    return AnalystClient(provider, load_template("v1")), provider, waits
+
+
+def test_gemini_request_and_ok_reply() -> None:
+    fake = FakeModels(_gemini_response(json.dumps(VALID)))
+    client, _, _ = _gemini(fake)
+    result = client.analyze(_context())
+    assert result.status == AnalysisStatus.OK and result.view is not None
+    assert result.usage["input_tokens"] == 1300 and result.request_id == "resp_1"
+
+    call = fake.calls[0]
+    assert call["model"] == "gemini-3.8-flash"
+    assert "<match_data>" in call["contents"]
+    config = call["config"]
+    assert config.response_mime_type == "application/json"
+    assert config.response_json_schema == output_json_schema()
+    assert "Alice" not in config.system_instruction  # rules only, no match data
+
+
+def test_gemini_safety_stop_and_blocked_prompt_are_refusals() -> None:
+    client, _, _ = _gemini(FakeModels(_gemini_response("", finish="SAFETY")))
+    assert client.analyze(_context()).status == AnalysisStatus.REFUSED
+
+    client, _, _ = _gemini(FakeModels(_gemini_response(blocked="PROHIBITED_CONTENT")))
+    result = client.analyze(_context())
+    assert result.status == AnalysisStatus.REFUSED and "PROHIBITED_CONTENT" in (result.error or "")
+
+
+def test_gemini_retries_rate_limits_then_succeeds() -> None:
+    from google.genai import errors
+
+    busy = errors.ClientError(429, {"error": {"code": 429, "message": "Resource exhausted"}})
+    client, _, waits = _gemini(FakeModels(busy, busy, _gemini_response(json.dumps(VALID))))
+    assert client.analyze(_context()).status == AnalysisStatus.OK
+    assert waits == [10.0, 30.0]
+
+
+def test_gemini_bad_key_is_an_error_not_retried() -> None:
+    from google.genai import errors
+
+    denied = errors.ClientError(403, {"error": {"code": 403, "message": "API key not valid"}})
+    fake = FakeModels(denied)
+    client, _, waits = _gemini(fake)
+    result = client.analyze(_context())
+    assert result.status == AnalysisStatus.ERROR and "GEMINI_API_KEY" in (result.error or "")
+    assert waits == [] and len(fake.calls) == 1
+
+
+def test_provider_factory_defaults() -> None:
+    from spinedge.analyst.providers import DEFAULT_MODELS, make_provider
+
+    assert DEFAULT_MODELS["gemini"] == "gemini-3.8-flash"
+    provider = make_provider("gemini", model=None, effort="medium", api_key="test-key")
+    assert provider.name == "gemini" and provider.model == "gemini-3.8-flash"
+    with pytest.raises(ValueError):
+        make_provider("other", model=None, effort="medium", api_key=None)

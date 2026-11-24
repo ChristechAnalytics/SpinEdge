@@ -21,8 +21,8 @@ from spinedge.db.session import get_engine, init_db, make_session_factory
 app = typer.Typer(help="LLM market analyst (Claude API).", no_args_is_help=True)
 
 # Rough planning numbers for the cost estimate (Claude Opus 5.5 list prices, USD per token).
-PRICE_IN, PRICE_OUT = 4.0 / 1e6, 20.0 / 1e6
-EST_OUTPUT_TOKENS = 2_000  # JSON reply plus adaptive thinking at medium effort
+PRICE_IN, PRICE_OUT = 4.0 / 1e6, 20.0 / 1e6  # Claude Opus 5.5 list prices, USD per token
+EST_OUTPUT_TOKENS = 2_000  # JSON reply plus thinking
 MAX_ERROR_STREAK = 3
 """Stop an evaluation after this many API errors in a row (e.g. no credit, bad key)."""
 
@@ -75,14 +75,31 @@ class _Data:
 
 
 def _service(session: object):  # type: ignore[no-untyped-def]
-    from spinedge.analyst.client import make_client
+    from spinedge.analyst.client import AnalystClient
+    from spinedge.analyst.providers import make_provider
     from spinedge.analyst.service import AnalystService
 
     s = get_settings()
     template = load_template(s.llm_prompt_version)
-    key = s.anthropic_api_key.get_secret_value() if s.anthropic_api_key else None
-    client = make_client(template, model=s.llm_model, effort=s.llm_effort, api_key=key)
-    return AnalystService(session, client, s.llm_log_dir)  # type: ignore[arg-type]
+    provider = make_provider(
+        s.llm_provider, model=s.llm_model, effort=s.llm_effort, api_key=s.llm_api_key
+    )
+    return AnalystService(session, AnalystClient(provider, template), s.llm_log_dir)  # type: ignore[arg-type]
+
+
+def _cost_line(provider: str, model: str, calls: int, input_tokens: float) -> str:
+    """Spend estimate for the planned calls."""
+    per_call = (
+        f"~{input_tokens / max(calls, 1):,.0f} input and "
+        f"~{EST_OUTPUT_TOKENS:,} output tokens per call"
+    )
+    if provider == "gemini":
+        return (
+            f"Estimated cost: $0 on the Gemini free tier ({per_call}). Free-tier limits apply, and "
+            "Google may use free-tier content to improve its products."
+        )
+    cost = input_tokens * PRICE_IN + calls * EST_OUTPUT_TOKENS * PRICE_OUT
+    return f"Estimated cost: about ${cost:.2f} with {model} ({per_call})."
 
 
 MatchArg = Annotated[int, typer.Argument(help="Database match id (see predictions.csv).")]
@@ -166,13 +183,12 @@ def evaluate(
         todo = [c for c in contexts if service.cached(c) is None]
         template = service.client.template
         est_in = sum(len(template.system) + len(template.render_user(c)) for c in todo) / 4
-        cost = est_in * PRICE_IN + len(todo) * EST_OUTPUT_TOKENS * PRICE_OUT
+        s = get_settings()
         typer.echo(
             f"{len(contexts)} matches sampled, {len(contexts) - len(todo)} already cached, "
-            f"{len(todo)} need an API call ({get_settings().llm_model}).\n"
-            f"Estimated cost: about ${cost:.2f} (~{est_in / max(len(todo), 1):,.0f} input tokens "
-            f"and ~{EST_OUTPUT_TOKENS:,} output tokens per call)."
+            f"{len(todo)} need an API call ({s.llm_provider}: {service.client.model})."
         )
+        typer.echo(_cost_line(s.llm_provider, service.client.model, len(todo), est_in))
         if todo and not yes:
             typer.secho("Nothing was sent. Re-run with --yes to make these calls.", fg="yellow")
             raise typer.Exit(code=0)
@@ -222,7 +238,8 @@ def evaluate(
         "improves": result.improves,
         "verdict": result.verdict(),
         "prompt_version": load_template(get_settings().llm_prompt_version).tag,
-        "model": get_settings().llm_model,
+        "provider": get_settings().llm_provider,
+        "model": service.client.model,
         "as_of_minutes": as_of_minutes,
         "status_counts": frame["status"].value_counts().to_dict(),
     }

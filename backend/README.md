@@ -273,12 +273,13 @@ real markets.** The real test is running the same command on your own data.
 
 ## LLM analyst (Phase 3.5)
 
-An "analyst view" for each match, written by Claude through the Anthropic API.
+An "analyst view" for each match, written by an LLM: **Google Gemini** (free tier,
+the default) or **Anthropic Claude**, chosen with `SPINEDGE_LLM_PROVIDER`.
 It **explains** the model's probability and the market. It does not replace
 the model.
 
 ```bash
-cp .env.example .env            # then set ANTHROPIC_API_KEY=... in backend/.env
+cp .env.example .env            # then set GEMINI_API_KEY=... (or ANTHROPIC_API_KEY) in backend/.env
 uv run spinedge analyst context 3241 --predictions reports/synthetic/predictions.csv  # see the exact prompt, free
 uv run spinedge analyst run 3241 --predictions reports/synthetic/predictions.csv      # one analysis (cached)
 uv run spinedge analyst evaluate --predictions reports/synthetic/predictions.csv --sample 100   # shows the cost, sends nothing
@@ -323,12 +324,26 @@ worse) on held-out matches. The command writes `llm_adjustment.json` and
   with the exact user prompt, prompt version and hash, raw output, status,
   token usage and request id.
 - **Cost estimate first.** `evaluate` prints an estimate and sends nothing
-  without `--yes`. At Claude Opus 5.5 list prices it's roughly $0.05 per match.
+  without `--yes`. The Gemini free tier costs $0 (within Google's rate limits).
+  Claude Opus 5.5 is roughly $0.05 per match.
 
-**API settings:** model `claude-opus-5-5`, effort `medium`, adaptive thinking
-(the model default), and server-side refusal fallback (`fallbacks: "default"`).
-A final refusal is stored as `refused` and never parsed. All of these are
-configurable in `.env`.
+**Providers** (`analyst/providers.py`; validation, caching, logging and the
+toggle are shared, so both go through exactly the same checks):
+
+| | Gemini (default) | Claude |
+|---|---|---|
+| model | `gemini-3.8-flash` | `claude-opus-5-5` |
+| JSON output | `response_mime_type` + `response_json_schema` | structured outputs (`output_config.format`) |
+| thinking | model default | adaptive, effort `medium` |
+| refusals | safety finish reasons / blocked prompt -> `refused` | `stop_reason: "refusal"` -> `refused`, server-side fallback on |
+| rate limits | 429/5xx retried after 10, 30 and 60 s | SDK retries |
+| cost | free tier | ~$0.05 per match |
+
+**Gemini free tier:** Google's pricing page says free-tier content is used to
+improve its products; the paid tier's isn't. SpinEdge only sends match
+statistics and odds, but keep it in mind before adding private notes.
+Cached analyses are keyed by model, so switching provider never reuses the
+other provider's results.
 
 The "Analyst view" panel on the match page arrives with the frontend in
 Phase 4. It will be labelled as AI-generated.
