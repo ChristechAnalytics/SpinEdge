@@ -6,7 +6,8 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
-from spinedge.db.models import Competition, Match, OddsKind, OddsSnapshot, Player
+from spinedge.db.models import Competition, Match, OddsSnapshot, Player
+from spinedge.odds.lines import SNAPSHOT_COLUMNS, select_opening_closing
 
 
 def load_matches(session: Session) -> pd.DataFrame:
@@ -33,18 +34,13 @@ def load_matches(session: Session) -> pd.DataFrame:
         .join(pb, Match.player_b_id == pb.id)
         .order_by(Match.start_time, Match.id)
     )
-    return pd.DataFrame(session.execute(stmt).mappings().all())
+    return pd.read_sql(stmt, session.connection(), parse_dates=["start_time"])
 
 
-def load_opening_closing_odds(session: Session) -> pd.DataFrame:
-    """One row per (match, bookmaker) with opening and closing odds.
+def load_odds_snapshots(session: Session) -> pd.DataFrame:
+    """Every stored odds snapshot.
 
-    Explicitly labelled ``opening`` / ``closing`` snapshots win. Otherwise the
-    earliest snapshot is the opening line and the latest is the closing line.
-    Only pre-match snapshots exist in the database (the importer enforces it).
-
-    Columns: ``match_id, bookmaker, open_odds_a, open_odds_b, open_at,
-    close_odds_a, close_odds_b, close_at``.
+    Columns: ``match_id, bookmaker, kind, odds_a, odds_b, captured_at``.
     """
     stmt = select(
         OddsSnapshot.match_id,
@@ -54,33 +50,13 @@ def load_opening_closing_odds(session: Session) -> pd.DataFrame:
         OddsSnapshot.odds_b,
         OddsSnapshot.captured_at,
     )
-    snaps = pd.DataFrame(session.execute(stmt).mappings().all())
-    columns = [
-        "match_id", "bookmaker",
-        "open_odds_a", "open_odds_b", "open_at",
-        "close_odds_a", "close_odds_b", "close_at",
-    ]  # fmt: skip
-    if snaps.empty:
-        return pd.DataFrame(columns=columns)
+    df = pd.read_sql(stmt, session.connection(), parse_dates=["captured_at"])
+    return df[list(SNAPSHOT_COLUMNS)]
 
-    keys = ["match_id", "bookmaker"]
-    # Sort so the preferred snapshot comes first for each role.
-    snaps["is_open"] = snaps["kind"] == OddsKind.OPENING
-    snaps["is_close"] = snaps["kind"] == OddsKind.CLOSING
-    opening = (
-        snaps.sort_values(["is_open", "captured_at"], ascending=[False, True])
-        .groupby(keys, as_index=False)
-        .first()[[*keys, "odds_a", "odds_b", "captured_at"]]
-        .rename(
-            columns={"odds_a": "open_odds_a", "odds_b": "open_odds_b", "captured_at": "open_at"}
-        )
-    )
-    closing = (
-        snaps.sort_values(["is_close", "captured_at"], ascending=[False, False])
-        .groupby(keys, as_index=False)
-        .first()[[*keys, "odds_a", "odds_b", "captured_at"]]
-        .rename(
-            columns={"odds_a": "close_odds_a", "odds_b": "close_odds_b", "captured_at": "close_at"}
-        )
-    )
-    return opening.merge(closing, on=keys)[columns]
+
+def load_opening_closing_odds(session: Session) -> pd.DataFrame:
+    """One row per (match, bookmaker) with opening and closing odds.
+
+    See :func:`spinedge.odds.lines.select_opening_closing` for the rules.
+    """
+    return select_opening_closing(load_odds_snapshots(session))

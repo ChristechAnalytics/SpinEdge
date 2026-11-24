@@ -101,6 +101,52 @@ def stats() -> None:
 
 
 @app.command()
+def features(
+    out: Annotated[Path, typer.Option(help="Where to write the feature table.")] = DATA_DIR
+    / "features.csv",
+    warmup: Annotated[
+        int, typer.Option(help="Days skipped in the quick check while ratings settle.")
+    ] = 60,
+) -> None:
+    """Build leakage-free features for every match and run a quick sanity check."""
+    import math
+
+    import pandas as pd
+
+    from spinedge.db.queries import load_matches, load_odds_snapshots
+    from spinedge.features import build_features
+
+    engine = get_engine()
+    with make_session_factory(engine)() as session:
+        matches = load_matches(session)
+        snaps = load_odds_snapshots(session)
+    if matches.empty:
+        typer.secho("No matches in the database. Run `spinedge import` first.", fg="red")
+        raise typer.Exit(code=1)
+
+    table = build_features(matches, snaps)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(out)
+    typer.echo(f"Wrote {len(table)} rows x {table.shape[1]} columns to {out}")
+
+    start = table["start_time"].min() + pd.Timedelta(days=warmup)
+    done = table[table["a_won"].notna() & (table["start_time"] >= start)]
+    typer.echo(f"\nQuick check on {len(done)} completed matches after a {warmup}-day warm-up")
+    typer.echo("(Phase 3 does the proper walk-forward evaluation.)")
+    typer.echo(f"{'probability':<22}{'log loss':>10}{'brier':>10}{'accuracy':>10}")
+    for col in ("elo_prob_a", "market_open_prob_a", "market_close_prob_a"):
+        sub = done[done[col].notna()]
+        if sub.empty:
+            continue
+        p = sub[col].clip(1e-6, 1 - 1e-6)
+        y = sub["a_won"]
+        logloss = float(-(y * p.map(math.log) + (1 - y) * (1 - p).map(math.log)).mean())
+        brier = float(((p - y) ** 2).mean())
+        acc = float(((p > 0.5) == (y == 1)).mean())
+        typer.echo(f"{col:<22}{logloss:>10.4f}{brier:>10.4f}{acc:>10.3f}")
+
+
+@app.command()
 def demo(
     days: Annotated[int, typer.Option(help="Days to simulate.")] = 365,
     seed: Annotated[int, typer.Option(help="Random seed.")] = 42,

@@ -1,7 +1,11 @@
 """Elo expected scores and updates."""
 
+from pathlib import Path
+
+import pandas as pd
 import pytest
 
+from spinedge.ingest.synthetic import SynthConfig, generate
 from spinedge.ratings import Elo, EloConfig, MatchResult, expected_score
 from spinedge.ratings.elo import margin_multiplier
 
@@ -67,3 +71,19 @@ def test_margin_weight_scales_update() -> None:
     plain.update(1, 2, result)
     mov.update(1, 2, result)
     assert mov.rating(1) - 1500 == pytest.approx(1.25 * (plain.rating(1) - 1500))
+
+
+def test_elo_recovers_true_skill_on_synthetic_data(tmp_path: Path) -> None:
+    result = generate(tmp_path, SynthConfig(n_players=30, days=120, groups_per_day=4, seed=5))
+    matches = pd.read_csv(result.matches_csv)
+    truth = pd.read_csv(result.truth_players_csv).set_index("player_id")["final_skill"]
+    pid = {ext: i for i, ext in enumerate(truth.index)}
+
+    elo = Elo()
+    for row in matches[matches["status"] == "completed"].itertuples():
+        a, b = pid[row.player_a_id], pid[row.player_b_id]
+        elo.update(a, b, MatchResult(a_won=row.winner == "A"))
+
+    ratings = pd.Series({ext: elo.rating(i) for ext, i in pid.items()})
+    rank_corr = ratings.rank().corr(truth.rank())  # Spearman without scipy
+    assert rank_corr > 0.8

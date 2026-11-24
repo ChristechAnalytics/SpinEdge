@@ -22,7 +22,7 @@ def expected_score(rating_a: float, rating_b: float, scale: float = 400.0) -> fl
     >>> expected_score(1500, 1500)
     0.5
     """
-    return 1.0 / (1.0 + 10.0 ** ((rating_b - rating_a) / scale))
+    return 1.0 / (1.0 + float(10.0 ** ((rating_b - rating_a) / scale)))
 
 
 def margin_multiplier(sets_a: int, sets_b: int, best_of: int, weight: float) -> float:
