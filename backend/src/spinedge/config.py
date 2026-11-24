@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     """Read from ANTHROPIC_API_KEY (environment or backend/.env). When unset, the SDK's
     own credential chain is used (e.g. an ``ant auth login`` profile)."""
     llm_model: str | None = None
-    """Model id; empty means the provider default (gemini-3.8-flash / claude-opus-5-5)."""
+    """Model id; empty means the provider default (gemini-3.6-flash / claude-opus-5-5)."""
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     """Claude effort level (Gemini uses its model default)."""
     llm_prompt_version: str = "v1"

@@ -217,8 +217,7 @@ def evaluate(
                     fg="red",
                 )
                 break
-            if i % 10 == 0:
-                typer.echo(f"  {i}/{len(contexts)}")
+            typer.echo(f"  {i}/{len(contexts)}  match {ctx.match_id}: {analysis.status}")
 
     frame = pd.DataFrame(rows)
     counts = ", ".join(f"{k}={v}" for k, v in frame["status"].value_counts().items())

@@ -125,6 +125,8 @@ class AnthropicProvider:
 GEMINI_REFUSALS = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"}
 RETRY_STATUS = {429, 500, 503}
 RETRY_WAITS = (10.0, 30.0, 60.0)
+REQUEST_TIMEOUT_MS = 120_000
+"""Per-request HTTP timeout for Gemini (2 minutes)."""
 """Seconds to wait before each retry of a rate-limited or overloaded request."""
 
 
@@ -139,8 +141,13 @@ class GeminiProvider:
 
     name = "gemini"
 
-    def __init__(self, models: Any, *, model: str, effort: str = "default") -> None:
+    def __init__(
+        self, models: Any, *, model: str, effort: str = "default", owner: Any = None
+    ) -> None:
         self.models = models
+        self._owner = owner
+        """The ``genai.Client`` that ``models`` belongs to. Holding a reference keeps it
+        alive: a garbage-collected client closes its HTTP connection."""
         self.model = model
         self.effort = effort
         self.sleep = time.sleep
@@ -157,6 +164,7 @@ class GeminiProvider:
         )
 
     def complete(self, system: str, user: str, schema: dict[str, Any]) -> RawReply:
+        import httpx2  # the HTTP library google-genai uses
         from google.genai import errors
 
         config = self.config(system, schema)
@@ -174,9 +182,11 @@ class GeminiProvider:
                 if not retryable:
                     hint = " (check GEMINI_API_KEY)" if exc.code in (401, 403) else ""
                     raise ProviderError(f"API error {exc.code}: {exc.message}{hint}") from exc
-            except Exception as exc:  # network errors surface as httpx exceptions
+            except httpx2.TransportError as exc:  # network problems: worth retrying
                 if attempt >= len(RETRY_WAITS):
                     raise ProviderError(f"connection error: {exc}") from exc
+            except Exception as exc:  # anything else is a bug or misconfiguration
+                raise ProviderError(f"{type(exc).__name__}: {exc}") from exc
         raise ProviderError("gave up after retries")  # pragma: no cover
 
     def _reply(self, response: Any) -> RawReply:
@@ -213,7 +223,9 @@ class GeminiProvider:
 
 # --- factory ------------------------------------------------------------------
 
-DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "gemini": "gemini-3.8-flash"}
+# gemini-3.6-flash: stable, free tier. (gemini-3.8-flash returned 503 "high demand" on
+# 2026-11-24; set SPINEDGE_LLM_MODEL=gemini-3.8-flash to try it.)
+DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "gemini": "gemini-3.6-flash"}
 
 
 def make_provider(
@@ -232,7 +244,13 @@ def make_provider(
         return AnthropicProvider(sdk.beta.messages, model=model, effort=effort)
     if provider == "gemini":
         from google import genai
+        from google.genai import types
 
-        client = genai.Client(api_key=api_key) if api_key else genai.Client()
-        return GeminiProvider(client.models, model=model)
+        # Without a timeout a stalled request can hang forever; a timeout is retried.
+        http = types.HttpOptions(timeout=REQUEST_TIMEOUT_MS)
+        kwargs: dict[str, Any] = {"http_options": http}
+        if api_key:
+            kwargs["api_key"] = api_key
+        client = genai.Client(**kwargs)
+        return GeminiProvider(client.models, model=model, owner=client)
     raise ValueError(f"Unknown LLM provider: {provider!r}")

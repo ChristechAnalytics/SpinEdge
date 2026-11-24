@@ -1,0 +1,23 @@
+{
+  "n": 1,
+  "n_adjusted": 0,
+  "mean_abs_adjustment_pp": 0.0,
+  "log_loss_model": 0.9834994815676051,
+  "log_loss_adjusted": 0.9834994815676051,
+  "brier_model": 0.391876,
+  "brier_adjusted": 0.391876,
+  "ece_model": 0.626,
+  "ece_adjusted": 0.626,
+  "diff_mean": 0.0,
+  "diff_ci_low": NaN,
+  "diff_ci_high": NaN,
+  "improves": false,
+  "verdict": "The analyst suggested no adjustments, so there is nothing to apply. Keep it off.",
+  "prompt_version": "analyst/v1",
+  "provider": "gemini",
+  "model": "gemini-3.6-flash",
+  "as_of_minutes": 60,
+  "status_counts": {
+    "ok": 1
+  }
+}

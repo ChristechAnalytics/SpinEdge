@@ -431,8 +431,27 @@ def test_gemini_bad_key_is_an_error_not_retried() -> None:
 def test_provider_factory_defaults() -> None:
     from spinedge.analyst.providers import DEFAULT_MODELS, make_provider
 
-    assert DEFAULT_MODELS["gemini"] == "gemini-3.8-flash"
+    assert DEFAULT_MODELS["gemini"] == "gemini-3.6-flash"
     provider = make_provider("gemini", model=None, effort="medium", api_key="test-key")
-    assert provider.name == "gemini" and provider.model == "gemini-3.8-flash"
+    assert provider.name == "gemini" and provider.model == "gemini-3.6-flash"
     with pytest.raises(ValueError):
         make_provider("other", model=None, effort="medium", api_key=None)
+
+
+def test_gemini_client_is_kept_alive() -> None:
+    """Regression: a garbage-collected genai.Client closes its connection."""
+    import gc
+
+    from spinedge.analyst.providers import make_provider
+
+    provider = make_provider("gemini", model=None, effort="medium", api_key="test-key")
+    gc.collect()
+    assert getattr(provider, "_owner", None) is not None
+
+
+def test_gemini_unexpected_errors_are_not_retried() -> None:
+    fake = FakeModels(RuntimeError("Cannot send a request, as the client has been closed."))
+    client, _, waits = _gemini(fake)
+    result = client.analyze(_context())
+    assert result.status == AnalysisStatus.ERROR and "RuntimeError" in (result.error or "")
+    assert waits == [] and len(fake.calls) == 1

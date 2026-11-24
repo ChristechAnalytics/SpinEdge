@@ -332,7 +332,7 @@ toggle are shared, so both go through exactly the same checks):
 
 | | Gemini (default) | Claude |
 |---|---|---|
-| model | `gemini-3.8-flash` | `claude-opus-5-5` |
+| model | `gemini-3.6-flash` (or `gemini-3.8-flash`, which was overloaded at first try) | `claude-opus-5-5` |
 | JSON output | `response_mime_type` + `response_json_schema` | structured outputs (`output_config.format`) |
 | thinking | model default | adaptive, effort `medium` |
 | refusals | safety finish reasons / blocked prompt -> `refused` | `stop_reason: "refusal"` -> `refused`, server-side fallback on |
