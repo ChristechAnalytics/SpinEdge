@@ -12,8 +12,8 @@ features come after that question has an honest answer.
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Data layer: schema, CSV importer, synthetic data | ✅ done |
-| 2 | Elo ratings and leakage-safe features | next |
-| 3 | LightGBM + calibration, walk-forward backtest, betting simulation | planned |
+| 2 | Elo ratings and leakage-safe features | ✅ done |
+| 3 | LightGBM + calibration, walk-forward backtest, betting simulation | next |
 | 4 | FastAPI endpoints and Next.js dashboard | planned |
 
 ## Repository layout
@@ -34,6 +34,7 @@ See [backend/README.md](backend/README.md) for the CSV format, architecture and 
 cd backend
 uv sync
 uv run spinedge demo      # synthetic data -> SQLite, prints a summary
+uv run spinedge features  # leakage-free features + quick sanity check
 uv run pytest
 
 # Docker

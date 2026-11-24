@@ -24,6 +24,7 @@ uv run spinedge init-db [--reset]          # create tables
 uv run spinedge synth --days 365 --seed 42 # write data/sample/*.csv
 uv run spinedge import --matches path/to/matches.csv --odds path/to/odds.csv
 uv run spinedge stats
+uv run spinedge features                   # build data/features.csv + quick sanity check
 ```
 
 Imports can be re-run safely: existing rows are updated, not duplicated.
@@ -79,8 +80,70 @@ src/spinedge/
 ├── cli.py             Typer CLI
 ├── db/                SQLAlchemy models, engine/session, DataFrame loaders
 ├── ingest/            score rules, row validation, CSV importer, synthetic generator
-└── odds/              odds <-> probability, margin removal (proportional, power, Shin)
+├── odds/              odds <-> probability, margin removal, opening/closing lines
+├── ratings/           rating-system interface + Elo (Glicko-2 later)
+└── features/          leakage-free feature builder, market probabilities
 ```
+
+## Ratings and features
+
+**Elo** (`ratings/elo.py`) starts every player at 1500 and uses K = 32,
+or K = 48 for a player's first 15 matches so newcomers settle quickly. An
+optional margin-of-victory weight makes a 3-0 count for more than a 3-2. It
+is off by default. Only completed matches update ratings. Walkovers never do,
+and retirements only do when `rate_retirements=True`.
+
+**Features** (`features/builder.py`), one row per match:
+
+| group | columns |
+|---|---|
+| rating | `elo_a`, `elo_b`, `elo_diff`, `elo_prob_a`, `matches_a/b` |
+| form | `form5_*`, `form10_*`, `form20_*`: win rate over the last N rated matches (`_a`, `_b`, `_diff`) |
+| head-to-head | `h2h_matches`, `h2h_wins_a`, `h2h_win_rate_a` |
+| fatigue | `today_matches_a/b` (same UTC day), `last24h_matches_a/b` |
+| rest | `rest_days_a/b/diff` (days since the previous match started) |
+| sets | `set_win_pct_a/b/diff`: share of sets won over the last 20 matches |
+| market | `market_open_prob_a`, `market_close_prob_a`: margin-free, averaged over bookmakers |
+| target | `a_won`: 1/0 for completed matches, empty otherwise |
+
+Values that can't be known yet, such as form before a player's first match,
+are left empty (NaN) rather than guessed.
+
+### How leakage is prevented
+
+The builder makes a single pass in start-time order. For every group of
+matches with the same start time, it **first** computes all their features from
+the current state, and **only then** applies their results. A match therefore
+can't see its own result, any later match, or a simultaneous one. Market
+features drop any odds captured at or after the start, even though the importer
+already rejects them.
+
+`tests/test_leakage.py` checks this directly:
+
+1. Deleting every match after a cutoff leaves earlier features identical.
+2. Flipping every future result and odds line leaves earlier features identical.
+3. Flipping one match's result leaves its own features (and all earlier ones) identical.
+4. Adding in-play odds changes nothing.
+
+**Decision time:** `market_close_prob_a` is only known just before the start.
+A model that bets at opening odds must not use it as an input.
+`feature_columns(df)` leaves it out by default.
+
+### Sanity check on synthetic data
+
+`spinedge features`, scored on completed matches after a 60-day warm-up:
+
+| probability | log loss | Brier | accuracy |
+|---|---|---|---|
+| true probability (simulator) | 0.4926 | | |
+| closing market | 0.4956 | 0.1646 | 0.755 |
+| opening market | 0.5047 | 0.1682 | 0.746 |
+| Elo alone | 0.5159 | 0.1724 | 0.740 |
+
+The ordering is as expected. Elo alone is the weakest signal because it
+ignores fatigue and reacts slowly to changes in skill. Combining the signals
+is Phase 3's job. In the simulator the closing line is very close to the truth
+(`closing_noise=0.15`), which makes the closing line hard to beat by design.
 
 Database tables: `players`, `competitions`, `matches`, `match_sets`
 (per-set points), `odds_snapshots` (timestamped prices per bookmaker).
