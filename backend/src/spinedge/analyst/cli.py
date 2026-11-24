@@ -1,0 +1,221 @@
+"""``spinedge analyst ...`` commands."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from datetime import timedelta
+from pathlib import Path
+from typing import Annotated, cast
+
+import pandas as pd
+import typer
+
+from spinedge.analyst.adjust import evaluate_adjustment, final_probability
+from spinedge.analyst.context import build_context
+from spinedge.analyst.prompts import load_template
+from spinedge.analyst.schemas import MatchContext
+from spinedge.config import get_settings
+from spinedge.db.session import get_engine, init_db, make_session_factory
+
+app = typer.Typer(help="LLM market analyst (Claude API).", no_args_is_help=True)
+
+# Rough planning numbers for the cost estimate (Claude Opus 5.5 list prices, USD per token).
+PRICE_IN, PRICE_OUT = 4.0 / 1e6, 20.0 / 1e6
+EST_OUTPUT_TOKENS = 2_000  # JSON reply plus adaptive thinking at medium effort
+
+
+class _Data:
+    """Matches, odds, features and (optionally) walk-forward predictions, loaded once."""
+
+    def __init__(self, predictions: Path | None) -> None:
+        from spinedge.db.queries import load_matches, load_odds_snapshots
+        from spinedge.features import build_features
+
+        with make_session_factory(get_engine())() as session:
+            self.matches = load_matches(session).set_index("match_id", drop=False)
+            self.snaps = load_odds_snapshots(session)
+        if self.matches.empty:
+            typer.secho("No matches in the database. Run `spinedge import` first.", fg="red")
+            raise typer.Exit(code=1)
+        self.features = build_features(self.matches.reset_index(drop=True), self.snaps)
+        self.predictions = pd.read_csv(predictions, index_col="match_id") if predictions else None
+
+    def model_probability(self, match_id: int) -> float:
+        """Walk-forward prediction if available, else a model trained on earlier matches only."""
+        if self.predictions is not None and match_id in self.predictions.index:
+            return float(cast(float, self.predictions.loc[match_id, "p_lgbm"]))
+        from spinedge.features.builder import feature_columns
+        from spinedge.models.lgbm import LGBMModel
+
+        start = self.features.loc[match_id, "start_time"]
+        train = self.features[
+            self.features["a_won"].notna() & (self.features["start_time"] < start)
+        ]
+        if len(train) < 200:
+            return float(cast(float, self.features.loc[match_id, "elo_prob_a"]))
+        model = LGBMModel(feature_columns(self.features)).fit(train)
+        return float(model.predict_proba(self.features.loc[[match_id]])[0])
+
+    def context(self, match_id: int, minutes_before: int, notes: str | None) -> MatchContext:
+        if match_id not in self.matches.index:
+            raise typer.BadParameter(f"match {match_id} is not in the database")
+        match = cast(pd.Series, self.matches.loc[match_id])
+        as_of = pd.Timestamp(match["start_time"]) - timedelta(minutes=minutes_before)
+        return build_context(
+            match=match,
+            features=cast(pd.Series, self.features.loc[match_id]),
+            snapshots=self.snaps[self.snaps["match_id"] == match_id],
+            model_probability_a=self.model_probability(match_id),
+            as_of=as_of.to_pydatetime(),
+            notes=notes,
+        )
+
+
+def _service(session: object):  # type: ignore[no-untyped-def]
+    from spinedge.analyst.client import make_client
+    from spinedge.analyst.service import AnalystService
+
+    s = get_settings()
+    template = load_template(s.llm_prompt_version)
+    key = s.anthropic_api_key.get_secret_value() if s.anthropic_api_key else None
+    client = make_client(template, model=s.llm_model, effort=s.llm_effort, api_key=key)
+    return AnalystService(session, client, s.llm_log_dir)  # type: ignore[arg-type]
+
+
+MatchArg = Annotated[int, typer.Argument(help="Database match id (see predictions.csv).")]
+MinutesOpt = Annotated[int, typer.Option(help="Decision time: minutes before the start.")]
+PredOpt = Annotated[
+    Path | None, typer.Option(help="predictions.csv from a backtest report (uses p_lgbm).")
+]
+NotesOpt = Annotated[Path | None, typer.Option(help="Text file with optional context notes.")]
+
+
+@app.command()
+def context(
+    match_id: MatchArg,
+    as_of_minutes: MinutesOpt = 60,
+    predictions: PredOpt = None,
+    notes_file: NotesOpt = None,
+) -> None:
+    """Show the exact input and prompt that would be sent. No API call, no cost."""
+    data = _Data(predictions)
+    notes = notes_file.read_text(encoding="utf-8") if notes_file else None
+    ctx = data.context(match_id, as_of_minutes, notes)
+    template = load_template(get_settings().llm_prompt_version)
+    typer.echo(f"# prompt {template.tag} (sha {template.sha})\n")
+    typer.echo(template.render_user(ctx))
+
+
+@app.command()
+def run(
+    match_id: MatchArg,
+    as_of_minutes: MinutesOpt = 60,
+    predictions: PredOpt = None,
+    notes_file: NotesOpt = None,
+    refresh: Annotated[bool, typer.Option(help="Ignore the cache and call the API again.")] = False,
+) -> None:
+    """Analyse one match (cached; calls the Claude API only when inputs are new)."""
+    from spinedge.analyst.service import view_of
+
+    data = _Data(predictions)
+    notes = notes_file.read_text(encoding="utf-8") if notes_file else None
+    ctx = data.context(match_id, as_of_minutes, notes)
+    engine = get_engine()
+    init_db(engine)
+    with make_session_factory(engine)() as session:
+        row = _service(session).analyze(ctx, refresh=refresh)
+        view = view_of(row)
+    if view is None:
+        typer.secho(f"Analysis {row.status}: {row.error}", fg="red")
+        raise typer.Exit(code=1)
+    enabled = get_settings().llm_adjustment == "on"
+    shown = final_probability(ctx.model_probability_a, view, enabled=enabled)
+    typer.echo("AI-generated analyst view (explains the model; it is not the model):\n")
+    typer.echo(view.model_dump_json(indent=2))
+    typer.echo(
+        f"\nModel P({ctx.player_a.name}) = {ctx.model_probability_a:.1%}; displayed = {shown:.1%} "
+        f"(adjustment toggle {'on' if enabled else 'off'})"
+    )
+
+
+@app.command()
+def evaluate(
+    predictions: Annotated[Path, typer.Option(help="predictions.csv from a backtest report.")],
+    sample: Annotated[int, typer.Option(help="Completed matches to analyse.")] = 100,
+    as_of_minutes: MinutesOpt = 60,
+    seed: Annotated[int, typer.Option(help="Sampling seed.")] = 0,
+    out: Annotated[Path | None, typer.Option(help="Folder for the evaluation report.")] = None,
+    yes: Annotated[bool, typer.Option(help="Confirm the API spend shown in the estimate.")] = False,
+) -> None:
+    """Backtest the toggle: model-only vs model + analyst adjustment, on the same matches."""
+    from spinedge.analyst.service import view_of
+
+    data = _Data(predictions)
+    assert data.predictions is not None
+    done = data.predictions[data.predictions["a_won"].notna()]
+    ids = done.sample(n=min(sample, len(done)), random_state=seed).index.tolist()
+    contexts = [data.context(int(i), as_of_minutes, None) for i in ids]
+
+    engine = get_engine()
+    init_db(engine)
+    with make_session_factory(engine)() as session:
+        service = _service(session)
+        todo = [c for c in contexts if service.cached(c) is None]
+        template = service.client.template
+        est_in = sum(len(template.system) + len(template.render_user(c)) for c in todo) / 4
+        cost = est_in * PRICE_IN + len(todo) * EST_OUTPUT_TOKENS * PRICE_OUT
+        typer.echo(
+            f"{len(contexts)} matches sampled, {len(contexts) - len(todo)} already cached, "
+            f"{len(todo)} need an API call ({get_settings().llm_model}).\n"
+            f"Estimated cost: about ${cost:.2f} (≈{est_in / max(len(todo), 1):,.0f} input tokens "
+            f"and ≈{EST_OUTPUT_TOKENS:,} output tokens per call)."
+        )
+        if todo and not yes:
+            typer.secho("Nothing was sent. Re-run with --yes to make these calls.", fg="yellow")
+            raise typer.Exit(code=0)
+
+        rows = []
+        for i, ctx in enumerate(contexts, start=1):
+            analysis = service.analyze(ctx)
+            view = view_of(analysis)
+            adj = view.suggested_adjustment.points if view and view.suggested_adjustment else 0.0
+            rows.append(
+                {
+                    "match_id": ctx.match_id,
+                    "status": analysis.status,
+                    "p_model": ctx.model_probability_a,
+                    "adjustment_pp": adj,
+                    "confidence": view.confidence if view else None,
+                    "a_won": float(cast(float, done.loc[ctx.match_id, "a_won"])),
+                }
+            )
+            if i % 10 == 0:
+                typer.echo(f"  {i}/{len(contexts)}")
+
+    frame = pd.DataFrame(rows)
+    ok = frame[frame["status"] == "ok"]
+    if ok.empty:
+        typer.secho("No successful analyses to evaluate.", fg="red")
+        raise typer.Exit(code=1)
+    result = evaluate_adjustment(ok)
+    out_dir = out or predictions.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    frame.to_csv(out_dir / "llm_adjustment_sample.csv", index=False)
+    payload = {
+        **asdict(result),
+        "improves": result.improves,
+        "verdict": result.verdict(),
+        "prompt_version": load_template(get_settings().llm_prompt_version).tag,
+        "model": get_settings().llm_model,
+        "as_of_minutes": as_of_minutes,
+        "status_counts": frame["status"].value_counts().to_dict(),
+    }
+    (out_dir / "llm_adjustment.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    typer.echo(
+        f"\nModel only   : log loss {result.log_loss_model:.4f}, ECE {result.ece_model:.4f}\n"
+        f"With analyst : log loss {result.log_loss_adjusted:.4f}, ECE {result.ece_adjusted:.4f}\n"
+        f"Paired difference {result.diff_mean:+.4f} "
+        f"(95% CI {result.diff_ci_low:+.4f} to {result.diff_ci_high:+.4f}); "
+        f"{result.n_adjusted} of {result.n} matches adjusted.\n{result.verdict()}"
+    )

@@ -22,6 +22,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -167,3 +168,43 @@ class OddsSnapshot(Base):
     captured_at: Mapped[datetime] = mapped_column(DateTime)
 
     match: Mapped[Match] = relationship(back_populates="odds")
+
+
+class AnalysisStatus(StrEnum):
+    """Outcome of one LLM analyst call."""
+
+    OK = "ok"
+    REFUSED = "refused"
+    INVALID = "invalid"
+    ERROR = "error"
+
+
+class MatchAnalysis(Base):
+    """A cached LLM analyst result, plus what was sent and received (for review).
+
+    One row per (match, prompt version, model, input hash): if the inputs change
+    (e.g. new odds arrive) the hash changes and a fresh analysis is made.
+    """
+
+    __tablename__ = "match_analyses"
+    __table_args__ = (
+        UniqueConstraint(
+            "match_id", "prompt_version", "model", "input_hash", name="uq_analysis_cache_key"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), index=True)
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(64))
+    input_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    context_json: Mapped[str] = mapped_column(Text)
+    output_json: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    served_model: Mapped[str | None] = mapped_column(String(64))
+    request_id: Mapped[str | None] = mapped_column(String(128))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cache_read_tokens: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

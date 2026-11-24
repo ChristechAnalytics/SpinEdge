@@ -275,5 +275,10 @@ def demo(
     stats()
 
 
+from spinedge.analyst.cli import app as analyst_app  # noqa: E402
+
+app.add_typer(analyst_app, name="analyst")
+
+
 if __name__ == "__main__":
     app()

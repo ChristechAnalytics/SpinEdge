@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -18,10 +20,23 @@ class Settings(BaseSettings):
         env_file=BACKEND_DIR / ".env",
         env_prefix="SPINEDGE_",
         extra="ignore",
+        populate_by_name=True,
     )
 
     database_url: str = f"sqlite:///{(DATA_DIR / 'spinedge.db').as_posix()}"
     cors_origins: str = "http://localhost:3000"
+
+    # --- LLM analyst (Phase 3.5) ---
+    anthropic_api_key: SecretStr | None = Field(default=None, alias="ANTHROPIC_API_KEY")
+    """Read from ANTHROPIC_API_KEY (environment or backend/.env). When unset, the SDK's
+    own credential chain is used (e.g. an ``ant auth login`` profile)."""
+    llm_model: str = "claude-opus-5-5"
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    llm_prompt_version: str = "v1"
+    llm_adjustment: Literal["off", "on"] = "off"
+    """Apply the analyst's suggested adjustment to displayed probabilities. Keep this
+    "off" unless `spinedge analyst evaluate` shows it improves log loss and calibration."""
+    llm_log_dir: Path = DATA_DIR / "llm_logs"
 
     @property
     def resolved_database_url(self) -> str:

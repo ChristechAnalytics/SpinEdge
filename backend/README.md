@@ -271,6 +271,68 @@ The model is well calibrated (ECE 0.007, the same as the closing line) but
 does not beat the closing line on log loss. **None of this says anything about
 real markets.** The real test is running the same command on your own data.
 
+## LLM analyst (Phase 3.5)
+
+An "analyst view" for each match, written by Claude through the Anthropic API.
+It **explains** the model's probability and the market. It does not replace
+the model.
+
+```bash
+cp .env.example .env            # then set ANTHROPIC_API_KEY=... in backend/.env
+uv run spinedge analyst context 3241 --predictions reports/synthetic/predictions.csv  # see the exact prompt, free
+uv run spinedge analyst run 3241 --predictions reports/synthetic/predictions.csv      # one analysis (cached)
+uv run spinedge analyst evaluate --predictions reports/synthetic/predictions.csv --sample 100   # shows the cost, sends nothing
+uv run spinedge analyst evaluate --predictions reports/synthetic/predictions.csv --sample 100 --yes
+```
+
+**Input** (`analyst/context.py`, built from our own tables, never scraped):
+the model probability, Elo, form, head-to-head, fatigue and rest for both
+players, and per-bookmaker opening vs latest odds with the margin-free
+probability, the move in points, its timing and the margin. Also listed:
+known data gaps and optional notes (`--notes-file`, treated as untrusted).
+A **decision time** (`--as-of-minutes`, default 60 before the start) cuts
+off later odds, so the analyst sees only what a bettor could have seen.
+
+**Output** (`analyst/schemas.py`, strict JSON via structured outputs, then
+validated with Pydantic): `summary`, `market_view`, `model_vs_market`,
+`key_factors[{factor, direction, importance}]`,
+`risk_flags[{type, detail}]` (suspicious line movement, small sample,
+fatigue, missing data, model-market disagreement, other), `confidence`, and
+an optional `suggested_adjustment` of **at most ±5 percentage points**. An
+out-of-range adjustment fails validation and is retried once.
+
+**Rules** are in the versioned prompt (`prompts/analyst/v1/system.md`): use
+only the data provided, invent nothing (no stats, injuries or news), say when
+data is missing, and talk in probabilities, never "sure wins".
+
+**The displayed probability comes from the model.** The adjustment is applied
+only when `SPINEDGE_LLM_ADJUSTMENT=on`, and it's `off` by default. Turn it on
+only if `spinedge analyst evaluate` reports that the adjusted probabilities
+improve log loss (paired 95% interval below zero) **and** calibration (ECE not
+worse) on held-out matches. The command writes `llm_adjustment.json` and
+`llm_adjustment_sample.csv` next to the predictions.
+
+**Cost control and review:**
+
+- **Cache.** Results are cached per match in the `match_analyses` table, keyed
+  by prompt version, model and a hash of the input. Unchanged inputs are never
+  sent twice; new odds give a new hash and a fresh analysis.
+- **Prompt caching.** The system prompt holds no per-match data, so it's
+  marked for prompt caching.
+- **Log.** Every call is appended to `data/llm_logs/analyst-YYYY-MM-DD.jsonl`
+  with the exact user prompt, prompt version and hash, raw output, status,
+  token usage and request id.
+- **Cost estimate first.** `evaluate` prints an estimate and sends nothing
+  without `--yes`. At Claude Opus 5.5 list prices it's roughly $0.05 per match.
+
+**API settings:** model `claude-opus-5-5`, effort `medium`, adaptive thinking
+(the model default), and server-side refusal fallback (`fallbacks: "default"`).
+A final refusal is stored as `refused` and never parsed. All of these are
+configurable in `.env`.
+
+The "Analyst view" panel on the match page arrives with the frontend in
+Phase 4. It will be labelled as AI-generated.
+
 ## Development
 
 ```bash
