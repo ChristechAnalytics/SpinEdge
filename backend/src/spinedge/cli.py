@@ -260,6 +260,27 @@ def backtest(
 
 
 @app.command()
+def serve(
+    host: Annotated[str, typer.Option(help="Interface to bind.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port.")] = 8077,
+    predictions: Annotated[
+        Path | None, typer.Option(help="predictions.csv to serve (default: synthetic report).")
+    ] = None,
+    label: Annotated[str | None, typer.Option(help="Dataset name shown in the UI.")] = None,
+    reload: Annotated[bool, typer.Option(help="Restart on code changes (development).")] = False,
+) -> None:
+    """Run the API for the frontend (docs at http://127.0.0.1:8077/docs)."""
+    import uvicorn
+
+    if predictions is not None:
+        os.environ["SPINEDGE_PREDICTIONS_PATH"] = str(predictions.resolve())
+    if label is not None:
+        os.environ["SPINEDGE_DATASET_LABEL"] = label
+    get_settings.cache_clear()
+    uvicorn.run("spinedge.api.main:app", host=host, port=port, reload=reload)
+
+
+@app.command()
 def demo(
     days: Annotated[int, typer.Option(help="Days to simulate.")] = 365,
     seed: Annotated[int, typer.Option(help="Random seed.")] = 42,

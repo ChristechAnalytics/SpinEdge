@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "anthropic>=2.13.0",
+    "fastapi>=0.165.0",
     "google-genai>=3.6.1",
     "lightgbm>=4.7.0",
     "matplotlib>=3.11.2",
@@ -16,6 +17,7 @@ dependencies = [
     "scikit-learn>=1.9.1",
     "sqlalchemy>=2.0",
     "typer>=0.12",
+    "uvicorn[standard]>=0.54.0",
 ]
 
 [project.scripts]
@@ -23,6 +25,7 @@ spinedge = "spinedge.cli:app"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "mypy>=1.10",
     "pandas-stubs>=2.2",
     "pytest>=8.0",

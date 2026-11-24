@@ -20,7 +20,8 @@ def get_engine(url: str | None = None, *, echo: bool = False) -> Engine:
         echo: Log SQL statements.
     """
     url = url or get_settings().resolved_database_url
-    engine = create_engine(url, echo=echo)
+    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+    engine = create_engine(url, echo=echo, connect_args=connect_args)
     if engine.dialect.name == "sqlite":
         _ensure_sqlite_dir(url)
 

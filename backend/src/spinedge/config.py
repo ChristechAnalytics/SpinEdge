@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     """Apply the analyst's suggested adjustment to displayed probabilities. Keep this
     "off" unless `spinedge analyst evaluate` shows it improves log loss and calibration."""
     llm_log_dir: Path = DATA_DIR / "llm_logs"
+    analyst_as_of_minutes: int = 60
+    """Decision time for analyses: odds after (start - this many minutes) are hidden."""
+
+    # --- API (Phase 4) ---
+    predictions_path: Path = BACKEND_DIR / "reports" / "synthetic" / "predictions.csv"
+    """Walk-forward predictions served as the model's probabilities (from `spinedge backtest`)."""
+    dataset_label: str = "Synthetic data"
+    """Shown in the UI so nobody mistakes synthetic results for real ones."""
 
     @property
     def resolved_database_url(self) -> str:
