@@ -168,8 +168,8 @@ def evaluate(
         typer.echo(
             f"{len(contexts)} matches sampled, {len(contexts) - len(todo)} already cached, "
             f"{len(todo)} need an API call ({get_settings().llm_model}).\n"
-            f"Estimated cost: about ${cost:.2f} (≈{est_in / max(len(todo), 1):,.0f} input tokens "
-            f"and ≈{EST_OUTPUT_TOKENS:,} output tokens per call)."
+            f"Estimated cost: about ${cost:.2f} (~{est_in / max(len(todo), 1):,.0f} input tokens "
+            f"and ~{EST_OUTPUT_TOKENS:,} output tokens per call)."
         )
         if todo and not yes:
             typer.secho("Nothing was sent. Re-run with --yes to make these calls.", fg="yellow")
