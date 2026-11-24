@@ -55,7 +55,14 @@ class DataStore:
                 predictions_path, index_col="match_id", parse_dates=["start_time"]
             )
         else:
-            predictions = pd.DataFrame(columns=["p_lgbm"], index=pd.Index([], name="match_id"))
+            predictions = pd.DataFrame(
+                {
+                    "start_time": pd.Series(dtype="datetime64[ns]"),
+                    "a_won": pd.Series(dtype=float),
+                    "p_lgbm": pd.Series(dtype=float),
+                },
+                index=pd.Index([], name="match_id"),
+            )
         store = cls(matches, snaps, features, predictions)
         store.latest_market = store._latest_market()
         return store
