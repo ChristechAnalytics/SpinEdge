@@ -14,9 +14,9 @@ Everything is kept in ``state.json``, then written to ``matches.csv`` and
 ``odds.csv`` and loaded with the normal importer, so live data passes the
 same validation as any other source (including "no odds after the start").
 
-Matches that have started but have no result yet are left out of the
-database: they are not upcoming any more and cannot be graded. They come back
-as soon as their result is fetched.
+Matches that have started but have no result yet stay in the database as
+scheduled; the API shows them as "result pending". They keep their id, so a
+fan's pick on them is never lost, and they are graded once the result arrives.
 """
 
 from __future__ import annotations
@@ -229,18 +229,13 @@ def fetch(
     return report
 
 
-def database_rows(
-    state: LiveState, now: datetime | None = None
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Match and odds rows for the importer.
+def database_rows(state: LiveState) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Match and odds rows for the importer: every fixture seen.
 
-    Kept: upcoming matches, finished matches with a result, cancelled matches.
-    Left out: matches that started without a known result.
+    Finished matches without a result are written as scheduled (result pending).
     """
-    now = now or utcnow()
     matches, odds = [], []
     for fid, f in state.fixtures.items():
-        start = datetime.fromisoformat(f["start_time"])
         row: dict[str, Any] = {
             "match_id": parse.match_id(fid),
             "start_time": f["start_time"],
@@ -260,10 +255,8 @@ def database_rows(
                 row["set_scores"] = result["set_scores"]
             else:
                 row.update(sets_a=result["sets_a"], sets_b=result["sets_b"])
-        elif start > now and f["status_id"] == parse.STATUS_NOT_STARTED:
-            row["status"] = "scheduled"
         else:
-            continue
+            row["status"] = "scheduled"
         matches.append(row)
         for snap in f.get("odds", []):
             odds.append({"match_id": row["match_id"], **snap})
@@ -278,11 +271,9 @@ def _write_csv(path: Path, fields: tuple[str, ...], rows: list[dict[str, Any]]) 
         writer.writerows(rows)
 
 
-def load_into_db(
-    session: Session, state: LiveState, out_dir: Path, now: datetime | None = None
-) -> list[ImportReport]:
+def load_into_db(session: Session, state: LiveState, out_dir: Path) -> list[ImportReport]:
     """Write the CSVs, import them, and drop live matches no longer in them."""
-    matches, odds = database_rows(state, now)
+    matches, odds = database_rows(state)
     matches_csv, odds_csv = out_dir / "matches.csv", out_dir / "odds.csv"
     _write_csv(matches_csv, MATCH_FIELDS, matches)
     _write_csv(odds_csv, ODDS_FIELDS, odds)

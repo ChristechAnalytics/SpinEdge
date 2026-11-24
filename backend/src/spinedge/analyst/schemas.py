@@ -78,7 +78,8 @@ class MatchContext(BaseModel):
     model_probability_a: float
     """The statistical model's calibrated probability that A wins (the primary number)."""
     elo_probability_a: float
-    market: MarketContext
+    market: MarketContext | None
+    """Bookmaker odds; None when the prompt version does not use odds."""
     data_gaps: list[str] = Field(default_factory=list)
     notes: str | None = None
     """Optional free-text context supplied by a person. Untrusted; may be wrong."""

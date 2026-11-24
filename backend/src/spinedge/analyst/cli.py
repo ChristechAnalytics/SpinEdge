@@ -71,6 +71,7 @@ class _Data:
             model_probability_a=self.model_probability(match_id),
             as_of=as_of.to_pydatetime(),
             notes=notes,
+            include_market=load_template(get_settings().llm_prompt_version).uses_odds,
         )
 
 

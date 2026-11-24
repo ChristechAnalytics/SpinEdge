@@ -99,11 +99,16 @@ def market_context(snapshots: pd.DataFrame, start_time: datetime, as_of: datetim
     )
 
 
-def _data_gaps(ctx_a: PlayerContext, ctx_b: PlayerContext, h2h: int, m: MarketContext) -> list[str]:
+def _data_gaps(
+    ctx_a: PlayerContext,
+    ctx_b: PlayerContext,
+    h2h: int,
+    m: MarketContext | None,
+) -> list[str]:
     gaps = []
-    if not m.available:
+    if m is not None and not m.available:
         gaps.append("No bookmaker odds are available for this match.")
-    elif m.bookmakers == 1:
+    elif m is not None and m.bookmakers == 1:
         gaps.append("Odds from only one bookmaker.")
     for p in (ctx_a, ctx_b):
         if p.rated_matches == 0:
@@ -125,6 +130,7 @@ def build_context(
     model_probability_a: float,
     as_of: datetime,
     notes: str | None = None,
+    include_market: bool = True,
 ) -> MatchContext:
     """Assemble the analyst input for one match.
 
@@ -135,13 +141,14 @@ def build_context(
         model_probability_a: Calibrated model probability that A wins.
         as_of: Decision time (naive UTC); later odds are excluded.
         notes: Optional human-supplied context.
+        include_market: False leaves bookmaker odds out entirely (fan preview prompts).
     """
     start = pd.Timestamp(match["start_time"]).to_pydatetime()
     a = _player(str(match["player_a"]), features, "a")
     b = _player(str(match["player_b"]), features, "b")
     h2h_n = int(features["h2h_matches"])
     h2h_a = int(features["h2h_wins_a"])
-    market = market_context(snapshots, start, as_of)
+    market = market_context(snapshots, start, as_of) if include_market else None
     return MatchContext(
         match_id=int(match["match_id"]),
         competition=str(match["competition"]),

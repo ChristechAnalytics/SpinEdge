@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal, cast
 
@@ -54,6 +55,7 @@ def _winner_side(row: pd.Series) -> Literal["A", "B"] | None:
 def _summary(store: DataStore, row: pd.Series) -> s.MatchSummary:
     mid = int(row["match_id"])
     model, market = store.model_prob(mid), store.market_prob(mid)
+    prob, source = store.prediction(mid)
     return s.MatchSummary(
         id=mid,
         start_time=row["start_time"],
@@ -67,7 +69,21 @@ def _summary(store: DataStore, row: pd.Series) -> s.MatchSummary:
         model_prob_a=model,
         market_prob_a=market,
         edge_a=None if model is None or market is None else model - market,
+        prob_a=prob,
+        prob_source=cast(Literal["model", "rating"] | None, source),
+        state=cast(
+            Literal["upcoming", "awaiting_result", "finished", "cancelled"], store.state(row)
+        ),
     )
+
+
+def _int_list(text: str | None) -> list[int] | None:
+    if not text:
+        return None
+    try:
+        return [int(x) for x in text.split(",") if x.strip()]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="expected comma-separated integers") from exc
 
 
 # --- matches -----------------------------------------------------------------------
@@ -76,17 +92,26 @@ def _summary(store: DataStore, row: pd.Series) -> s.MatchSummary:
 @router.get("/health")
 def health(request: Request) -> dict[str, Any]:
     store = _store(request)
+    settings = _settings(request)
+    dataset_id = hashlib.sha256(
+        f"{settings.resolved_database_url}|{settings.dataset_label}".encode()
+    ).hexdigest()[:12]
+    has_model = "p_lgbm" in store.predictions and bool(store.predictions["p_lgbm"].notna().any())
     return {
         "status": "ok",
         "matches": len(store.matches),
-        "dataset": _settings(request).dataset_label,
+        "dataset": settings.dataset_label,
+        "dataset_id": dataset_id,
+        "live": store.live,
+        "now": store.now.isoformat(),
+        "has_model": has_model,
     }
 
 
 @router.get("/matches", response_model=s.MatchList)
 def list_matches(
     request: Request,
-    status: Literal["upcoming", "completed", "all"] = "all",
+    status: Literal["upcoming", "pending", "completed", "all"] = "all",
     competition: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
@@ -94,14 +119,30 @@ def list_matches(
     with_prediction: bool = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    ids: Annotated[str | None, Query(description="Comma-separated match ids")] = None,
+    player_ids: Annotated[
+        str | None, Query(description="Comma-separated player ids (either side)")
+    ] = None,
 ) -> s.MatchList:
-    """Matches, newest first (upcoming: soonest first)."""
+    """Matches, newest first (upcoming: soonest first).
+
+    ``upcoming`` = not started yet; ``pending`` = started, result not known yet.
+    """
     store = _store(request)
     m = store.matches
+    scheduled = m["status"] == MatchStatus.SCHEDULED
     if status == "upcoming":
-        m = m[m["status"] == MatchStatus.SCHEDULED]
+        m = m[scheduled & (m["start_time"] > store.now)]
+    elif status == "pending":
+        m = m[scheduled & (m["start_time"] <= store.now)]
     elif status == "completed":
         m = m[m["status"] == MatchStatus.COMPLETED]
+    id_list = _int_list(ids)
+    if id_list is not None:
+        m = m[m.index.isin(id_list)]
+    player_list = _int_list(player_ids)
+    if player_list is not None:
+        m = m[m["player_a_id"].isin(player_list) | m["player_b_id"].isin(player_list)]
     if competition:
         m = m[m["competition"] == competition]
     if date_from:
@@ -123,7 +164,24 @@ def list_matches(
         total=len(m),
         competitions=sorted(store.matches["competition"].unique().tolist()),
         dataset=_settings(request).dataset_label,
+        now=store.now.to_pydatetime(),
     )
+
+
+@router.post("/matches/{match_id}/interest", status_code=204)
+def register_interest(request: Request, match_id: int) -> None:
+    """A fan picked this match (anonymous). Live syncs fetch these results first."""
+    from spinedge.db.models import MatchInterest
+
+    store = _store(request)
+    _require(store, match_id)
+    with request.app.state.session_factory() as session:
+        row = session.get(MatchInterest, match_id)
+        if row is None:
+            session.add(MatchInterest(match_id=match_id, picks=1))
+        else:
+            row.picks += 1
+        session.commit()
 
 
 @router.get("/matches/upcoming", response_model=s.MatchList)
@@ -267,6 +325,63 @@ def predict(request: Request, match_id: int) -> s.Prediction:
 # --- players -----------------------------------------------------------------------
 
 
+PLAYER_SORTS: dict[str, tuple[list[str], list[bool]]] = {
+    "rating": (["elo"], [False]),
+    "matches": (["played", "elo"], [False, False]),
+    "win_rate": (["win_rate", "played"], [False, False]),
+    "name": (["name"], [True]),
+}
+
+
+def _player_row(r: pd.Series) -> s.PlayerRow:
+    return s.PlayerRow(
+        id=int(r["id"]),
+        name=str(r["name"]),
+        elo=float(r["elo"]),
+        rank=None if pd.isna(r["rank"]) else int(r["rank"]),
+        played=int(r["played"]),
+        wins=int(r["wins"]),
+        losses=int(r["losses"]),
+        win_rate=clean(r["win_rate"]),
+        form=list(r["form"]),
+        competition=str(r["competition"]),
+        last_played=None if pd.isna(r["last_played"]) else r["last_played"],
+        next_match_id=None if pd.isna(r["next_match_id"]) else int(r["next_match_id"]),
+        next_match_time=None if pd.isna(r["next_match_time"]) else r["next_match_time"],
+    )
+
+
+@router.get("/players", response_model=s.PlayerList)
+def list_players(
+    request: Request,
+    search: str | None = None,
+    sort: Literal["rating", "matches", "win_rate", "name"] = "rating",
+    ranked_only: bool = False,
+    ids: Annotated[str | None, Query(description="Comma-separated player ids")] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> s.PlayerList:
+    """Players with rating, record, form and their next match."""
+    table = _store(request).players
+    if table.empty:
+        return s.PlayerList(items=[], total=0, ranked=0)
+    ranked = int(table["rank"].notna().sum())
+    t = table
+    id_list = _int_list(ids)
+    if id_list is not None:
+        t = t[t.index.isin(id_list)]
+    if ranked_only:
+        t = t[t["rank"].notna()]
+    if search:
+        t = t[t["name"].str.casefold().str.contains(search.casefold(), regex=False)]
+    cols, asc = PLAYER_SORTS[sort]
+    t = t.sort_values(cols, ascending=asc, na_position="last")
+    page = t.iloc[offset : offset + limit]
+    return s.PlayerList(
+        items=[_player_row(r) for _, r in page.iterrows()], total=len(t), ranked=ranked
+    )
+
+
 @router.get("/players/{player_id}", response_model=s.PlayerProfile)
 def player_profile(request: Request, player_id: int) -> s.PlayerProfile:
     store = _store(request)
@@ -290,8 +405,10 @@ def player_profile(request: Request, player_id: int) -> s.PlayerProfile:
     sets_against = done["sets_b"].where(done["player_a_id"] == player_id, done["sets_a"]).fillna(0)
     total_sets = float(sets_for.sum() + sets_against.sum())
 
+    is_upcoming = (pm["status"] == MatchStatus.SCHEDULED) & (pm["start_time"] > store.now)
+    upcoming = [_summary(store, r) for _, r in pm[is_upcoming].head(10).iterrows()]
     recent = []
-    for _, r in pm.sort_values("start_time", ascending=False).head(20).iterrows():
+    for _, r in pm[~is_upcoming].sort_values("start_time", ascending=False).head(20).iterrows():
         me_a = int(r["player_a_id"]) == player_id
         opp = s.PlayerRef(
             id=int(r["player_b_id"] if me_a else r["player_a_id"]),
@@ -313,8 +430,14 @@ def player_profile(request: Request, player_id: int) -> s.PlayerProfile:
 
     current = feats.iloc[-1]
     last_is_a = bool(is_a.iloc[-1])
+    info = store.players.loc[player_id] if player_id in store.players.index else None
+    rank = None if info is None or pd.isna(info["rank"]) else int(info["rank"])
     return s.PlayerProfile(
         player=s.PlayerRef(id=player_id, name=str(name)),
+        rank=rank,
+        ranked_players=int(store.players["rank"].notna().sum()) if not store.players.empty else 0,
+        competition="" if info is None else str(info["competition"]),
+        upcoming=upcoming,
         elo=float(current["elo_a"] if last_is_a else current["elo_b"]),
         matches_played=len(done),
         wins=int(won.sum()),
@@ -441,7 +564,9 @@ def _compute_track_record(store: DataStore, settings: Settings) -> s.TrackRecord
 # --- analyst -----------------------------------------------------------------------
 
 
-def _context(store: DataStore, settings: Settings, match_id: int) -> MatchContext:
+def _context(
+    store: DataStore, settings: Settings, match_id: int, include_market: bool = True
+) -> MatchContext:
     row = store.match(match_id)
     model = store.model_prob(match_id)
     f = store.feature_row(match_id)
@@ -452,6 +577,7 @@ def _context(store: DataStore, settings: Settings, match_id: int) -> MatchContex
         snapshots=store.snapshots_for(match_id),
         model_probability_a=model if model is not None else float(f["elo_prob_a"]),
         as_of=as_of.to_pydatetime(),
+        include_market=include_market,
     )
 
 
@@ -485,7 +611,7 @@ def get_analysis(request: Request, match_id: int) -> s.AnalystResponse:
     _require(store, match_id)
     template = load_template(settings.llm_prompt_version)
     model_name = settings.llm_model or DEFAULT_MODELS[settings.llm_provider]
-    ctx = _context(store, settings, match_id)
+    ctx = _context(store, settings, match_id, template.uses_odds)
     with request.app.state.session_factory() as session:
         row = session.scalars(
             select(MatchAnalysis).where(
@@ -508,7 +634,7 @@ def generate_analysis(request: Request, match_id: int, refresh: bool = False) ->
     store, settings = _store(request), _settings(request)
     _require(store, match_id)
     template = load_template(settings.llm_prompt_version)
-    ctx = _context(store, settings, match_id)
+    ctx = _context(store, settings, match_id, template.uses_odds)
     provider = make_provider(
         settings.llm_provider,
         model=settings.llm_model,

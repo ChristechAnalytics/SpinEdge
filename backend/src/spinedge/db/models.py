@@ -208,3 +208,19 @@ class MatchAnalysis(Base):
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class MatchInterest(Base):
+    """Anonymous count of fans who picked a match.
+
+    No user data is stored: just the match and how many picks it got. The live
+    sync fetches results for these matches first, so fans' picks get settled.
+    """
+
+    __tablename__ = "match_interest"
+
+    match_id: Mapped[int] = mapped_column(
+        ForeignKey("matches.id", ondelete="CASCADE"), primary_key=True
+    )
+    picks: Mapped[int] = mapped_column(Integer, default=0)
+    last_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

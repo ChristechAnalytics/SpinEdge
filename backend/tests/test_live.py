@@ -324,28 +324,35 @@ def test_sync_respects_the_budget(tmp_path: Path) -> None:
     assert len(state.fixtures) == 4  # what was fetched is kept
 
 
-def test_database_rows_leave_out_started_matches_without_result(tmp_path: Path) -> None:
+def test_database_rows_keep_started_matches_as_pending(tmp_path: Path) -> None:
     state, _ = run_sync(tmp_path, live_api())
-    matches, odds = database_rows(state, NOW)
+    matches, odds = database_rows(state)
     by_id = {m["match_id"]: m for m in matches}
-    assert set(by_id) == {"OP-id-up", "OP-id-done", "OP-id-gone"}
+    assert set(by_id) == {"OP-id-up", "OP-id-done", "OP-id-live", "OP-id-gone"}
     assert by_id["OP-id-up"]["status"] == "scheduled"
+    assert by_id["OP-id-live"]["status"] == "scheduled"  # started, result pending
     assert by_id["OP-id-done"]["winner"] == "A"
     assert by_id["OP-id-gone"]["status"] == "cancelled"
     assert {o["match_id"] for o in odds} == {"OP-id-up", "OP-id-done"}
 
 
-def test_load_into_db_imports_and_drops_stale_matches(tmp_path: Path, session: Session) -> None:
+def test_load_into_db_keeps_ids_stable(tmp_path: Path, session: Session) -> None:
     state, _ = run_sync(tmp_path, live_api())
-    reports = load_into_db(session, state, tmp_path, NOW)
+    reports = load_into_db(session, state, tmp_path)
     assert all(not r.rejects for r in reports), [r.rejects for r in reports]
     assert session.scalar(select(Match).where(Match.external_id == "OP-id-done")).sets_a == 3
     assert len(session.scalars(select(OddsSnapshot)).all()) == 3
+    before = dict(session.execute(select(Match.external_id, Match.id)).all())
 
-    # Three hours later the upcoming match has started with no result yet: it leaves the db.
-    load_into_db(session, state, tmp_path, NOW + timedelta(hours=4))
-    ids = set(session.scalars(select(Match.external_id)))
-    assert ids == {"OP-id-done", "OP-id-gone"}
+    # The upcoming match finishes and its result arrives: same row, now completed.
+    state.fixtures["id-up"].update(
+        status_id=2, result={"sets_a": 1, "sets_b": 3, "set_scores": "", "best_of": 5}
+    )
+    load_into_db(session, state, tmp_path)
+    after = dict(session.execute(select(Match.external_id, Match.id)).all())
+    assert after == before
+    up = session.scalar(select(Match).where(Match.external_id == "OP-id-up"))
+    assert up.status == "completed" and up.sets_b == 3
 
 
 def test_predicted_matches_get_their_results_first(tmp_path: Path) -> None:

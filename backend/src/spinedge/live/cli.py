@@ -134,6 +134,23 @@ def check(
         typer.echo(f"Raw responses saved under {settings.live_dir / 'raw'}")
 
 
+def picked_matches(database_url: str) -> set[str]:
+    """External ids of live matches that fans have picked (fetch these results first)."""
+    from sqlalchemy import select
+
+    from spinedge.db.models import Match, MatchInterest
+    from spinedge.db.session import get_engine, init_db, make_session_factory
+
+    engine = get_engine(database_url)
+    init_db(engine)
+    with make_session_factory(engine)() as session:
+        rows = session.scalars(
+            select(Match.external_id).join(MatchInterest, MatchInterest.match_id == Match.id)
+        ).all()
+    engine.dispose()
+    return set(rows)
+
+
 @app.command()
 def sync(
     results: Annotated[
@@ -149,6 +166,7 @@ def sync(
     live = settings.live_dir
     state = LiveState.load(live / "state.json")
     priority = set(load_log(live / "predictions_log.csv")["external_id"])
+    priority |= picked_matches(settings.live_database_url)
     with _client(settings) as client:
         report = fetch(
             client,

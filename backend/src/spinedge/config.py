@@ -38,7 +38,8 @@ class Settings(BaseSettings):
     """Model id; empty means the provider default (gemini-3.6-flash / claude-opus-5-5)."""
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     """Claude effort level (Gemini uses its model default)."""
-    llm_prompt_version: str = "v1"
+    llm_prompt_version: str = "v2"
+    """Prompt folder under prompts/analyst/. v2 = fan preview without odds."""
     llm_adjustment: Literal["off", "on"] = "off"
     """Apply the analyst's suggested adjustment to displayed probabilities. Keep this
     "off" unless `spinedge analyst evaluate` shows it improves log loss and calibration."""

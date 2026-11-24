@@ -9,10 +9,16 @@ and the backtest can compare versions fairly.
 ```
 prompts/
 └── analyst/
-    └── v1/
-        ├── system.md   # role, rules, output guidance (no per-match data)
-        └── user.md     # per-match message; {context_json} is replaced with the input
+    ├── v1/             # market analyst (uses bookmaker odds)
+    │   ├── system.md   # role, rules, output guidance (no per-match data)
+    │   └── user.md     # per-match message; {context_json} is replaced with the input
+    └── v2/             # fan match preview (no odds, no betting language)
+        ├── system.md
+        ├── user.md
+        └── meta.json   # {"uses_odds": false}: odds are left out of the input entirely
 ```
+
+`meta.json` is optional. Without it a version receives the odds (`uses_odds: true`).
 
 The system prompt contains no per-match data, so it stays byte-identical
 between requests and can be served from the prompt cache.
@@ -22,3 +28,4 @@ between requests and can be served from the prompt cache.
 | version | date | change |
 |---|---|---|
 | `analyst/v1` | 2026-11-24 | first version |
+| `analyst/v2` | 2026-11-24 | fan preview: no odds in the input, no betting language; `market_view` = how they match up, `model_vs_market` = why SpinEdge leans this way, never an adjustment |

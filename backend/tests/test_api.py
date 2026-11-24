@@ -178,3 +178,99 @@ def test_analyst_get_then_generate(client: TestClient, monkeypatch: pytest.Monke
     cached = client.get(f"/analyst/{mid}").json()
     assert fake.calls == 1  # second POST and the GET came from the cache
     assert again["status"] == cached["status"] == "ok"
+
+
+# --- fan features -------------------------------------------------------------------
+
+
+def test_health_has_dataset_clock_and_id(client: TestClient) -> None:
+    body = client.get("/health").json()
+    assert len(body["dataset_id"]) == 12 and body["live"] is False
+    assert body["has_model"] is True
+    # A fixed dataset's clock sits just before its first scheduled match.
+    first = client.get("/matches", params={"status": "upcoming", "limit": 1}).json()["items"][0]
+    assert pd.Timestamp(body["now"]) < pd.Timestamp(first["start_time"])
+
+
+def test_summaries_carry_prediction_and_state(client: TestClient) -> None:
+    up = client.get("/matches", params={"status": "upcoming", "limit": 5}).json()
+    assert all(m["state"] == "upcoming" for m in up["items"])
+    assert all(m["prob_source"] == "model" and 0 < m["prob_a"] < 1 for m in up["items"])
+    done = client.get("/matches", params={"status": "completed", "limit": 5}).json()
+    assert all(m["state"] == "finished" for m in done["items"])
+    assert client.get("/matches", params={"status": "pending"}).json()["total"] == 0
+
+
+def test_matches_by_ids_and_players(client: TestClient) -> None:
+    items = client.get("/matches", params={"status": "upcoming", "limit": 3}).json()["items"]
+    ids = [m["id"] for m in items]
+    got = client.get("/matches", params={"ids": ",".join(map(str, ids))}).json()
+    assert sorted(m["id"] for m in got["items"]) == sorted(ids)
+
+    pid = items[0]["player_a"]["id"]
+    mine = client.get("/matches", params={"player_ids": str(pid), "limit": 500}).json()["items"]
+    assert mine and all(pid in (m["player_a"]["id"], m["player_b"]["id"]) for m in mine)
+    assert client.get("/matches", params={"ids": "x"}).status_code == 422
+
+
+def test_players_ranking(client: TestClient) -> None:
+    body = client.get("/players", params={"limit": 500}).json()
+    assert body["total"] == 24 and body["ranked"] > 0
+    ranked = [p for p in body["items"] if p["rank"] is not None]
+    elos = [p["elo"] for p in ranked]
+    assert elos == sorted(elos, reverse=True) and ranked[0]["rank"] == 1
+    assert all(
+        len(p["form"]) <= 5 and p["wins"] + p["losses"] == p["played"] for p in body["items"]
+    )
+
+    name = body["items"][0]["name"]
+    found = client.get("/players", params={"search": name[:4].lower()}).json()["items"]
+    assert any(p["name"] == name for p in found)
+    by_name = client.get("/players", params={"sort": "name", "limit": 500}).json()["items"]
+    assert [p["name"] for p in by_name] == sorted(p["name"] for p in by_name)
+
+
+def test_player_profile_has_rank_and_upcoming(client: TestClient) -> None:
+    up = client.get("/matches", params={"status": "upcoming", "limit": 1}).json()["items"][0]
+    pid = up["player_a"]["id"]
+    body = client.get(f"/players/{pid}").json()
+    assert body["ranked_players"] > 0 and body["competition"]
+    assert any(m["id"] == up["id"] for m in body["upcoming"])
+    assert all(m["status"] != "scheduled" for m in body["recent_matches"])
+
+
+def test_interest_is_counted(client: TestClient) -> None:
+    from sqlalchemy import select
+
+    from spinedge.db.models import MatchInterest
+
+    mid = _first_id(client, "upcoming")
+    assert client.post(f"/matches/{mid}/interest").status_code == 204
+    assert client.post(f"/matches/{mid}/interest").status_code == 204
+    assert client.post("/matches/999999/interest").status_code == 404
+    factory = client.app.state.session_factory  # type: ignore[attr-defined]
+    with factory() as session:
+        assert session.scalar(select(MatchInterest.picks).where(MatchInterest.match_id == mid)) == 2
+
+
+def test_fan_preview_prompt_contains_no_odds(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts: list[str] = []
+
+    class Capture(FakeProvider):
+        def complete(self, system: str, user: str, schema: dict[str, Any]) -> RawReply:
+            prompts.append(system + user)
+            return super().complete(system, user, schema)
+
+    monkeypatch.setattr("spinedge.analyst.providers.make_provider", lambda *a, **k: Capture())
+    ids = [
+        m["id"]
+        for m in client.get("/matches", params={"status": "upcoming", "limit": 5}).json()["items"]
+    ]
+    made = client.post(f"/analyst/{ids[-1]}").json()
+    assert made["prompt_version"] == "analyst/v2"
+    assert prompts, "the provider was not called"
+    user_part = prompts[0].split("<match_data>")[1]
+    assert '"market": null' in user_part
+    assert "odds_a" not in user_part and "bookmaker" not in user_part.lower()

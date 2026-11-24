@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,8 @@ class PromptTemplate:
     version: str
     system: str
     user: str
+    uses_odds: bool = True
+    """Whether the input includes bookmaker odds (set in the version's ``meta.json``)."""
 
     @property
     def tag(self) -> str:
@@ -57,4 +60,8 @@ def load_template(version: str, root: Path = PROMPTS_DIR) -> PromptTemplate:
     user = (folder / "user.md").read_text(encoding="utf-8").strip()
     if "{context_json}" not in user:
         raise ValueError(f"{folder / 'user.md'} must contain the {{context_json}} placeholder")
-    return PromptTemplate(version=version, system=system, user=user)
+    meta_path = folder / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    return PromptTemplate(
+        version=version, system=system, user=user, uses_odds=bool(meta.get("uses_odds", True))
+    )

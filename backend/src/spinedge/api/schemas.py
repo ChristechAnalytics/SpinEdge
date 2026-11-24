@@ -34,6 +34,11 @@ class MatchSummary(BaseModel):
         None, description="Margin-free consensus from the latest pre-match odds"
     )
     edge_a: float | None = Field(None, description="model - market for A (probability points)")
+    prob_a: float | None = Field(
+        None, description="SpinEdge's displayed probability: the model, else the rating estimate"
+    )
+    prob_source: Literal["model", "rating"] | None = None
+    state: Literal["upcoming", "awaiting_result", "finished", "cancelled"] = "finished"
 
 
 class MatchList(BaseModel):
@@ -41,6 +46,31 @@ class MatchList(BaseModel):
     total: int
     competitions: list[str]
     dataset: str
+    now: datetime
+
+
+class PlayerRow(BaseModel):
+    """One player in the rankings."""
+
+    id: int
+    name: str
+    elo: float
+    rank: int | None = Field(None, description="Rating rank among players with 5+ results")
+    played: int
+    wins: int
+    losses: int
+    win_rate: float | None
+    form: list[bool] = Field(description="Last 5 results, oldest first")
+    competition: str
+    last_played: datetime | None
+    next_match_id: int | None
+    next_match_time: datetime | None
+
+
+class PlayerList(BaseModel):
+    items: list[PlayerRow]
+    total: int
+    ranked: int
 
 
 class SetScore(BaseModel):
@@ -117,6 +147,9 @@ class PlayerMatch(BaseModel):
 
 class PlayerProfile(BaseModel):
     player: PlayerRef
+    rank: int | None = None
+    ranked_players: int = 0
+    competition: str = ""
     elo: float
     matches_played: int
     wins: int
@@ -126,6 +159,7 @@ class PlayerProfile(BaseModel):
     form_last10: list[bool]
     rating_history: list[RatingPoint]
     recent_matches: list[PlayerMatch]
+    upcoming: list[MatchSummary] = Field(default_factory=list)
 
 
 class ModelMetrics(BaseModel):
