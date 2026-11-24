@@ -23,6 +23,8 @@ app = typer.Typer(help="LLM market analyst (Claude API).", no_args_is_help=True)
 # Rough planning numbers for the cost estimate (Claude Opus 5.5 list prices, USD per token).
 PRICE_IN, PRICE_OUT = 4.0 / 1e6, 20.0 / 1e6
 EST_OUTPUT_TOKENS = 2_000  # JSON reply plus adaptive thinking at medium effort
+MAX_ERROR_STREAK = 3
+"""Stop an evaluation after this many API errors in a row (e.g. no credit, bad key)."""
 
 
 class _Data:
@@ -176,8 +178,10 @@ def evaluate(
             raise typer.Exit(code=0)
 
         rows = []
+        streak = 0
         for i, ctx in enumerate(contexts, start=1):
             analysis = service.analyze(ctx)
+            streak = streak + 1 if analysis.status == "error" else 0
             view = view_of(analysis)
             adj = view.suggested_adjustment.points if view and view.suggested_adjustment else 0.0
             rows.append(
@@ -188,12 +192,23 @@ def evaluate(
                     "adjustment_pp": adj,
                     "confidence": view.confidence if view else None,
                     "a_won": float(cast(float, done.loc[ctx.match_id, "a_won"])),
+                    "error": analysis.error,
                 }
             )
+            if streak >= MAX_ERROR_STREAK:
+                typer.secho(
+                    f"Stopping after {streak} API errors in a row (the rest were not sent).",
+                    fg="red",
+                )
+                break
             if i % 10 == 0:
                 typer.echo(f"  {i}/{len(contexts)}")
 
     frame = pd.DataFrame(rows)
+    counts = ", ".join(f"{k}={v}" for k, v in frame["status"].value_counts().items())
+    typer.echo(f"Results: {counts}")
+    for err in frame["error"].dropna().unique()[:3]:
+        typer.secho(f"  {err}", fg="yellow")
     ok = frame[frame["status"] == "ok"]
     if ok.empty:
         typer.secho("No successful analyses to evaluate.", fg="red")
