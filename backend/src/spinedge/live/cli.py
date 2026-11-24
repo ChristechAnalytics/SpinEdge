@@ -1,0 +1,245 @@
+"""``spinedge live ...``: live data from OddsPapi's free plan."""
+
+from __future__ import annotations
+
+import os
+from collections import Counter
+from datetime import timedelta
+from typing import Annotated, Any
+
+import typer
+
+from spinedge.config import Settings, get_settings
+from spinedge.live.client import BudgetExceeded, OddsPapiClient, OddsPapiError, UsageLedger
+from spinedge.timeutils import utcnow
+
+app = typer.Typer(
+    help="Live fixtures, odds and results (OddsPapi free plan).", no_args_is_help=True
+)
+
+
+def _client(settings: Settings) -> OddsPapiClient:
+    secret = settings.oddspapi_api_key
+    key = secret.get_secret_value().strip() if secret else ""
+    if not key:
+        typer.secho("ODDSPAPI_API_KEY is missing. Add it to backend/.env.", fg="red", err=True)
+        raise typer.Exit(code=1)
+    ledger = UsageLedger.load(settings.live_dir / "usage.json", settings.live_monthly_budget)
+    return OddsPapiClient(key, ledger, raw_dir=settings.live_dir / "raw")
+
+
+def _shape(value: Any, depth: int = 0) -> str:
+    """Short description of a JSON value's structure (keys, not data)."""
+    if depth > 3:
+        return "..."
+    if isinstance(value, dict):
+        keys = list(value)[:12]
+        inner = ", ".join(f"{k}: {_shape(value[k], depth + 1)}" for k in keys[:6])
+        more = f", +{len(value) - 6} keys" if len(value) > 6 else ""
+        return "{" + inner + more + "}"
+    if isinstance(value, list):
+        return f"[{len(value)} x {_shape(value[0], depth + 1)}]" if value else "[]"
+    return type(value).__name__
+
+
+@app.command()
+def check(
+    tournament: Annotated[
+        int | None, typer.Option(help="Tournament to test (default: the first configured).")
+    ] = None,
+) -> None:
+    """Confirm the key works and what the free plan returns. Uses about 4 requests."""
+    from spinedge.live import parse
+
+    settings = get_settings()
+    tid = tournament or settings.tournament_ids[0]
+    now = utcnow()
+    with _client(settings) as client:
+        typer.echo(f"Budget: {client.ledger.used()} of {client.ledger.budget} used this month")
+        try:
+            account = client.account()
+            typer.echo(f"\n/account (free): {_shape(account)}")
+
+            tours = client.tournaments()
+            typer.secho(
+                f"\n/tournaments?sportId=25: {len(tours)} table tennis tournaments", bold=True
+            )
+            busiest = sorted(
+                tours,
+                key=lambda t: -(t.get("upcomingFixtures") or 0) - (t.get("futureFixtures") or 0),
+            )
+            for t in busiest[:15]:
+                typer.echo(
+                    f"  {t.get('tournamentId'):>6}  {t.get('categoryName', '')} / "
+                    f"{t.get('tournamentName', '')}  (next 24h: {t.get('upcomingFixtures', 0)})"
+                )
+
+            fixtures = client.fixtures(tid, now - timedelta(days=1), now + timedelta(days=1))
+            statuses = Counter(f.get("statusId") for f in fixtures)
+            typer.secho(f"\n/fixtures tournament {tid}: {len(fixtures)} fixtures", bold=True)
+            typer.echo(
+                f"  by statusId (0 upcoming, 1 live, 2 finished, 3 cancelled): {dict(statuses)}"
+            )
+            if fixtures:
+                typer.echo(f"  item shape: {_shape(fixtures[0])}")
+
+            odds = client.odds_by_tournaments([tid], settings.live_bookmaker)
+            items = parse.fixtures_in_odds_payload(odds)
+            typer.secho(
+                f"\n/odds-by-tournaments ({settings.live_bookmaker}): {len(items)} fixtures",
+                bold=True,
+            )
+            markets: Counter[str] = Counter()
+            priced = 0
+            for item in items:
+                for book in (item.get("bookmakerOdds") or {}).values():
+                    markets.update((book.get("markets") or {}).keys())
+                priced += bool(parse.winner_prices(item))
+            typer.echo(
+                f"  payload type: {type(odds).__name__}; "
+                f"most common market ids: {markets.most_common(5)}"
+            )
+            typer.echo(f"  with winner prices (market {parse.WINNER_MARKET}): {priced}")
+
+            finished = [f for f in fixtures if f.get("statusId") == parse.STATUS_FINISHED]
+            if finished:
+                fid = str(finished[0]["fixtureId"])
+                scores = client.scores(fid)
+                typer.secho(f"\n/scores {fid}:", bold=True)
+                typer.echo(f"  shape: {_shape(scores)}")
+                try:
+                    r = parse.parse_scores(scores)
+                    typer.secho(
+                        f"  parsed: {r.sets_a}-{r.sets_b} ({r.set_scores or 'no set points'})",
+                        fg="green",
+                    )
+                except parse.ParseError as exc:
+                    typer.secho(f"  could not parse: {exc}", fg="yellow")
+                hist = client.historical_odds(fid, settings.live_history_bookmakers.split(","))
+                start = parse.parse_time(finished[0]["startTime"])
+                lines = parse.opening_closing(hist, start) if hist else []
+                typer.secho("\n/historical-odds (free):", bold=True)
+                for line in lines:
+                    typer.echo(
+                        f"  {line.bookmaker}: open {line.open_a}/{line.open_b} -> "
+                        f"close {line.close_a}/{line.close_b}"
+                    )
+                if not lines:
+                    typer.echo(f"  no winner prices found; shape: {_shape(hist)}")
+        except (OddsPapiError, BudgetExceeded) as exc:
+            typer.secho(f"\nStopped: {exc}", fg="red")
+        typer.echo(f"\nBudget: {client.ledger.used()} of {client.ledger.budget} used this month")
+        typer.echo(f"Raw responses saved under {settings.live_dir / 'raw'}")
+
+
+@app.command()
+def sync(
+    results: Annotated[
+        int | None, typer.Option(help="Most results to fetch (default from settings).")
+    ] = None,
+) -> None:
+    """Fetch fixtures, odds and results, and load them into the live database."""
+    from spinedge.db.session import get_engine, init_db, make_session_factory
+    from spinedge.live.predict import load_log
+    from spinedge.live.sync import LiveState, fetch, load_into_db
+
+    settings = get_settings()
+    live = settings.live_dir
+    state = LiveState.load(live / "state.json")
+    priority = set(load_log(live / "predictions_log.csv")["external_id"])
+    with _client(settings) as client:
+        report = fetch(
+            client,
+            state,
+            tournaments=settings.tournament_ids,
+            bookmaker=settings.live_bookmaker,
+            history_bookmakers=settings.live_history_bookmakers.split(","),
+            max_results=settings.live_results_per_sync if results is None else results,
+            priority=priority,
+            log=typer.echo,
+        )
+        used, budget = client.ledger.used(), client.ledger.budget
+    for note in report.notes:
+        typer.secho(f"  note: {note}", fg="yellow")
+
+    engine = get_engine(settings.live_database_url)
+    init_db(engine)
+    with make_session_factory(engine)() as session:
+        for r in load_into_db(session, state, live):
+            typer.secho(r.summary(), fg="yellow" if r.rejects else "green")
+            for rej in r.rejects[:5]:
+                typer.echo(f"  line {rej.line} [{rej.match_id}]: {rej.reason}")
+    typer.echo(f"Budget: {used} of {budget} requests used this month")
+
+
+@app.command()
+def predict() -> None:
+    """Predict upcoming live matches and update predictions.csv (no API calls)."""
+    from spinedge.db.queries import load_matches, load_odds_snapshots
+    from spinedge.db.session import get_engine, make_session_factory
+    from spinedge.features import build_features
+    from spinedge.live.predict import predict_upcoming
+
+    settings = get_settings()
+    with make_session_factory(get_engine(settings.live_database_url))() as session:
+        matches = load_matches(session)
+        snaps = load_odds_snapshots(session)
+    if matches.empty:
+        typer.secho("The live database is empty. Run `spinedge live sync` first.", fg="red")
+        raise typer.Exit(code=1)
+    features = build_features(matches, snaps)
+    report = predict_upcoming(
+        matches,
+        features,
+        settings.live_dir / "predictions_log.csv",
+        settings.live_dir / "predictions.csv",
+        settings.live_min_train_matches,
+    )
+    if report.skipped_reason:
+        typer.secho(f"No model predictions yet: {report.skipped_reason}.", fg="yellow")
+        typer.echo("The UI still shows upcoming matches with market odds.")
+    else:
+        typer.secho(
+            f"Predicted {report.predicted} upcoming matches (model trained on "
+            f"{report.trained_on} results).",
+            fg="green",
+        )
+
+
+@app.command()
+def status() -> None:
+    """Budget used this month and what the live data holds (no API calls)."""
+    from spinedge.live.sync import LiveState
+
+    settings = get_settings()
+    ledger = UsageLedger.load(settings.live_dir / "usage.json", settings.live_monthly_budget)
+    typer.echo(f"Budget: {ledger.used()} of {ledger.budget} used this month {ledger.by_endpoint()}")
+    state = LiveState.load(settings.live_dir / "state.json")
+    f = state.fixtures.values()
+    now = utcnow().isoformat()
+    typer.echo(
+        f"Fixtures: {len(state.fixtures)} known, "
+        f"{sum(x['start_time'] > now and x['status_id'] == 0 for x in f)} upcoming, "
+        f"{sum(x.get('result') is not None for x in f)} with results, "
+        f"{sum(x['status_id'] == 2 and x.get('result') is None for x in f)} finished without result"
+    )
+    log = settings.live_dir / "predictions_log.csv"
+    if log.exists():
+        from spinedge.live.predict import load_log
+
+        typer.echo(f"Predictions logged: {len(load_log(log))}")
+
+
+@app.command()
+def serve(
+    port: Annotated[int, typer.Option(help="Port.")] = 8077,
+) -> None:
+    """Run the API on the live data (same as `spinedge serve` with live settings)."""
+    import uvicorn
+
+    settings = get_settings()
+    os.environ["SPINEDGE_DATABASE_URL"] = settings.live_database_url
+    os.environ["SPINEDGE_PREDICTIONS_PATH"] = str(settings.live_dir / "predictions.csv")
+    os.environ.setdefault("SPINEDGE_DATASET_LABEL", "Live data (OddsPapi free plan)")
+    get_settings.cache_clear()
+    uvicorn.run("spinedge.api.main:app", host="127.0.0.1", port=port)

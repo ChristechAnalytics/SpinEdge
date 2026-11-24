@@ -52,6 +52,35 @@ class Settings(BaseSettings):
     dataset_label: str = "Synthetic data"
     """Shown in the UI so nobody mistakes synthetic results for real ones."""
 
+    # --- Live data (OddsPapi free plan) ---
+    oddspapi_api_key: SecretStr | None = Field(default=None, alias="ODDSPAPI_API_KEY")
+    """Read from ODDSPAPI_API_KEY (environment or backend/.env)."""
+    live_dir: Path = DATA_DIR / "live"
+    """Live database, sync state, raw API responses and the prediction log."""
+    live_tournaments: str = "36349"
+    """Comma-separated OddsPapi tournament ids (max 5). 36349 = Czech Liga Pro."""
+    live_bookmaker: str = "pinnacle"
+    """Bookmaker whose prices are polled for upcoming matches."""
+    live_history_bookmakers: str = "pinnacle"
+    """Up to 3 bookmakers for the free historical odds of finished matches."""
+    live_monthly_budget: int = 240
+    """Billable requests SpinEdge may spend per calendar month (UTC). The free plan
+    has 250; the rest is a safety margin."""
+    live_results_per_sync: int = 5
+    """Most finished matches whose result is fetched per sync (1 request each)."""
+    live_min_train_matches: int = 300
+    """Finished matches needed before the model makes live predictions."""
+
+    @property
+    def live_database_url(self) -> str:
+        """SQLite database holding only the live data."""
+        return f"sqlite:///{(self.live_dir / 'live.db').as_posix()}"
+
+    @property
+    def tournament_ids(self) -> list[int]:
+        """Configured live tournaments as integers."""
+        return [int(t) for t in self.live_tournaments.split(",") if t.strip()]
+
     @property
     def resolved_database_url(self) -> str:
         """Database URL with relative SQLite paths resolved against the backend folder.

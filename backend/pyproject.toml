@@ -8,6 +8,7 @@ dependencies = [
     "anthropic>=2.13.0",
     "fastapi>=0.165.0",
     "google-genai>=3.6.1",
+    "httpx>=0.28.1",
     "lightgbm>=4.7.0",
     "matplotlib>=3.11.2",
     "numpy>=1.26",
@@ -25,7 +26,6 @@ spinedge = "spinedge.cli:app"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
     "mypy>=1.10",
     "pandas-stubs>=2.2",
     "pytest>=8.0",

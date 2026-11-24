@@ -348,6 +348,66 @@ other provider's results.
 The "Analyst view" panel on the match page arrives with the frontend in
 Phase 4. It will be labelled as AI-generated.
 
+## Live data (OddsPapi free plan)
+
+Real upcoming matches, odds and results from the
+[OddsPapi](https://oddspapi.io) API, using its free plan (250 requests a
+month). It's a licensed API, not scraping. Everything goes into a separate
+database (`data/live/live.db`), so the synthetic and Setka data are untouched.
+
+```bash
+# backend/.env: ODDSPAPI_API_KEY=...   (free key from oddspapi.io/pricing)
+uv run spinedge live check     # ~4 requests: confirms the key and the response formats
+uv run spinedge live sync      # fixtures + odds + a few results -> live database
+uv run spinedge live predict   # model probabilities for upcoming matches (no API calls)
+uv run spinedge live serve     # the API on the live data, then `npm run dev` in frontend/
+uv run spinedge live status    # requests used this month (no API calls)
+```
+
+**One sync** costs about 7 requests with one tournament:
+
+| step | endpoint | requests |
+|---|---|---|
+| fixtures from yesterday to the day after tomorrow | `/fixtures` | 1 per tournament |
+| current prices of every upcoming match | `/odds-by-tournaments` | 1 |
+| results of finished matches (predicted ones first) | `/scores` | up to `SPINEDGE_LIVE_RESULTS_PER_SYNC` (5) |
+| real opening and closing prices of matches with a result | `/historical-odds` | free |
+
+So one sync a day fits the free plan, with a small margin for `live check`.
+
+**Safeguards**
+
+- **Budget.** Every billable call is counted in `data/live/usage.json`. Once
+  `SPINEDGE_LIVE_MONTHLY_BUDGET` (240) is reached, nothing more is sent
+  until the 1st of the next month (UTC). Failed calls are counted too,
+  because OddsPapi counts them.
+- **Pacing.** Calls wait for each endpoint's minimum gap, because a
+  rate-limited call still costs a request.
+- **Raw copies.** Every response is saved under `data/live/raw/`, so it can
+  be re-parsed without spending requests.
+- **Same validation as every source.** The sync writes `matches.csv` and
+  `odds.csv` and loads them with the normal importer. Odds captured after
+  the start are still rejected.
+
+**Forward-test track record.** `live predict` writes each prediction to
+`data/live/predictions_log.csv` and freezes it when the match starts. The
+track record then only grades probabilities published *before* the match. It's
+a real forward test, not a backtest.
+
+**Limits to expect**
+
+- **Few results.** A league like Czech Liga Pro plays well over 100 matches a
+  day, and each result costs a request, so only about 5 a day are fetched.
+  The model needs `SPINEDGE_LIVE_MIN_TRAIN_MATCHES` (300) results before it
+  predicts. Until then the UI shows upcoming matches with market odds only.
+  The free plan builds history slowly. If you need results faster, a paid
+  plan or a free results source would help.
+- **Unconfirmed details.** The table tennis winner market (id 251),
+  tournament ids and the `/scores` shape come from OddsPapi's docs and
+  examples. `live check` confirms them with a real key.
+- **Personal use.** OddsPapi's terms say the key is personal and the data
+  can't be resold or redistributed.
+
 ## Development
 
 ```bash

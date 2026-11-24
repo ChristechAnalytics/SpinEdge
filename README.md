@@ -16,6 +16,7 @@ features come after that question has an honest answer.
 | 3 | LightGBM + calibration, walk-forward backtest, betting simulation | ✅ done (reports: [real data](backend/reports/setka_2022/backtest.md), [synthetic](backend/reports/synthetic/backtest.md)) |
 | 3.5 | LLM analyst layer (Gemini or Claude): structured, cached, logged analyses + adjustment toggle | ✅ built; first live run pending |
 | 4 | FastAPI endpoints and Next.js dashboard (incl. "Analyst view" panel) | ✅ first version (Docker setup still to update) |
+| Live | Real fixtures, odds and results from the OddsPapi free plan, with a forward-test track record | ✅ built; needs a free key ([how](backend/README.md#live-data-oddspapi-free-plan)) |
 
 ## Repository layout
 
@@ -45,6 +46,14 @@ cd ../frontend && npm install && npm run dev   # UI on http://localhost:3000
 ```
 
 See [frontend/README.md](frontend/README.md) for the pages and the analyst view.
+
+Live data (free OddsPapi key in `backend/.env`):
+
+```bash
+cd backend
+uv run spinedge live check     # confirms the key (~4 of the 250 free monthly requests)
+uv run spinedge live sync      # then: live predict, live serve
+```
 
 Using your own data:
 
