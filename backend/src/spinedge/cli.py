@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from sqlalchemy import func, select
 
-from spinedge.config import BACKEND_DIR, DATA_DIR
+from spinedge.config import BACKEND_DIR, DATA_DIR, get_settings
 from spinedge.db.models import Match, OddsSnapshot, Player
 from spinedge.db.session import get_engine, init_db, make_session_factory
 from spinedge.ingest.importer import CsvFormatError, ImportReport, import_matches, import_odds
@@ -18,6 +19,37 @@ app = typer.Typer(help="SpinEdge data and modelling tools.", no_args_is_help=Tru
 
 SAMPLE_DIR = DATA_DIR / "sample"
 REJECTS_DIR = DATA_DIR / "rejects"
+
+
+@app.callback()
+def main(
+    db: Annotated[
+        Path | None,
+        typer.Option(help="SQLite file to use instead of the configured database."),
+    ] = None,
+) -> None:
+    """SpinEdge data and modelling tools."""
+    if db is not None:
+        os.environ["SPINEDGE_DATABASE_URL"] = f"sqlite:///{db.resolve().as_posix()}"
+        get_settings.cache_clear()
+
+
+@app.command("convert-setka")
+def convert_setka(
+    source: Annotated[Path, typer.Argument(help="Setka.csv from the Kaggle dataset.")],
+    out: Annotated[Path, typer.Option(help="Converted matches.csv.")] = BACKEND_DIR
+    / "datasets"
+    / "setka_2022"
+    / "matches.csv",
+) -> None:
+    """Convert the Kaggle one-month Setka Cup dataset (CC0) to matches.csv."""
+    from spinedge.ingest.adapters.kaggle_setka import convert
+
+    report = convert(source, out)
+    typer.secho(report.summary(), fg="green")
+    for line, reason in report.dropped:
+        typer.echo(f"  dropped source line {line}: {reason}")
+    typer.echo(f"Wrote {out}")
 
 
 @app.command("init-db")
@@ -155,6 +187,11 @@ def backtest(
     max_stake: Annotated[float, typer.Option(help="Hard cap per bet, share of bankroll.")] = 0.02,
     calibration: Annotated[str, typer.Option(help="platt | isotonic | none.")] = "platt",
     min_train_days: Annotated[int, typer.Option(help="History before the first fold.")] = 90,
+    warmup_days: Annotated[int, typer.Option(help="Initial days never used for training.")] = 30,
+    period: Annotated[
+        str, typer.Option(help="Test-period length: MS = monthly, W-MON = weekly.")
+    ] = "MS",
+    data_note: Annotated[str, typer.Option(help="Note shown at the top of the report.")] = "",
 ) -> None:
     """Walk-forward backtest: model vs baselines, betting simulation, markdown report."""
     from spinedge.backtest.betting import BettingConfig
@@ -177,13 +214,18 @@ def backtest(
 
     typer.echo(f"Building features for {len(matches):,} matches...")
     table = build_features(matches, snaps)
-    typer.echo("Running walk-forward validation (this trains one model per month)...")
+    has_odds = bool(table["market_close_prob_a"].notna().any())
+    if not has_odds:
+        typer.secho("No odds in this data: market baselines and betting are skipped.", fg="yellow")
+    typer.echo("Running walk-forward validation (one model per test period)...")
     result = run_backtest(
         table,
         snaps,
         WalkForwardConfig(
             min_train_days=min_train_days,
-            models=default_models(calibration),  # type: ignore[arg-type]
+            warmup_days=warmup_days,
+            period=period,
+            models=default_models(calibration, has_odds=has_odds),  # type: ignore[arg-type]
         ),
         BettingConfig(
             edge_threshold=threshold,
@@ -200,20 +242,21 @@ def backtest(
         "These results show the pipeline works. They are not evidence of an edge in real "
         "markets."
         if synthetic
-        else ""
+        else data_note
     )
     path = write_report(result, out, data_note=note, n_matches=len(matches))
     typer.secho(f"Report written to {path}", fg="green")
-    m, v = result.metrics, result.vs_close
+    m, v = result.metrics, result.vs_reference
     for name in m.index:
         typer.echo(
             f"  {name:<16} log loss {m.loc[name, 'log_loss']:.4f}  "
-            f"vs closing {v.loc[name, 'mean']:+.4f}"
+            f"vs {result.reference} {v.loc[name, 'mean']:+.4f}"
         )
-    s = row(result.scenarios, "opening/flat")
-    typer.echo(
-        f"  bets (opening, flat): {int(s['bets'])}  ROI {s['roi']:+.1%}  CLV {s['clv']:+.1%}"
-    )
+    if result.has_odds:
+        s = row(result.scenarios, "opening/flat")
+        typer.echo(
+            f"  bets (opening, flat): {int(s['bets'])}  ROI {s['roi']:+.1%}  CLV {s['clv']:+.1%}"
+        )
 
 
 @app.command()

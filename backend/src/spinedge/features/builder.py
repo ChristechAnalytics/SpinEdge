@@ -249,6 +249,9 @@ def build_features(
     else:
         for col in MARKET_COLUMNS:
             out[col] = math.nan
+    # Keep a numeric dtype even when no match has odds (an empty join yields objects).
+    for col in ("market_open_prob_a", "market_close_prob_a"):
+        out[col] = pd.to_numeric(out[col], errors="coerce").astype(float)
     out["n_bookmakers"] = out["n_bookmakers"].fillna(0).astype(int)
     return out
 

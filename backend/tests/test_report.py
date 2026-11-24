@@ -30,7 +30,7 @@ def test_full_backtest_writes_report(tmp_path: Path, session: Session) -> None:
         assert section in text
     for chart in (
         "calibration.png",
-        "monthly_log_loss.png",
+        "log_loss_by_period.png",
         "equity_flat.png",
         "bankroll_kelly.png",
     ):
