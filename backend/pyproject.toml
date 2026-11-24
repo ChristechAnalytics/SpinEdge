@@ -5,10 +5,13 @@ description = "Table tennis win-probability model and value-betting backtest"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+    "lightgbm>=4.7.0",
+    "matplotlib>=3.11.2",
     "numpy>=1.26",
     "pandas>=2.2",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
+    "scikit-learn>=1.9.1",
     "sqlalchemy>=2.0",
     "typer>=0.12",
 ]
@@ -43,7 +46,15 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# Report text uses real typography (en dashes, multiplication sign) on purpose.
+"src/spinedge/backtest/report.py" = ["RUF001"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "lightgbm.*"]
+ignore_missing_imports = true

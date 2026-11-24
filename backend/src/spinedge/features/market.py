@@ -10,7 +10,7 @@ from spinedge.odds.margin import MarginMethod, remove_margin_two_way
 MARKET_COLUMNS = ("market_open_prob_a", "market_close_prob_a", "n_bookmakers")
 
 
-def _fair_prob_a(odds_a: pd.Series, odds_b: pd.Series, method: MarginMethod) -> pd.Series:
+def fair_prob_a(odds_a: pd.Series, odds_b: pd.Series, method: MarginMethod) -> pd.Series:
     """Margin-free probability of A for each row."""
     if method == "proportional":
         inv_a, inv_b = 1.0 / odds_a, 1.0 / odds_b
@@ -52,8 +52,8 @@ def market_probabilities(
         return pd.DataFrame(columns=list(MARKET_COLUMNS), index=pd.Index([], name="match_id"))
 
     lines = lines.assign(
-        open_p=_fair_prob_a(lines["open_odds_a"], lines["open_odds_b"], method),
-        close_p=_fair_prob_a(lines["close_odds_a"], lines["close_odds_b"], method),
+        open_p=fair_prob_a(lines["open_odds_a"], lines["open_odds_b"], method),
+        close_p=fair_prob_a(lines["close_odds_a"], lines["close_odds_b"], method),
     )
     grouped = lines.groupby("match_id")
     out = pd.DataFrame(
