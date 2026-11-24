@@ -13,8 +13,8 @@ features come after that question has an honest answer.
 |---|---|---|
 | 1 | Data layer: schema, CSV importer, synthetic data | ✅ done |
 | 2 | Elo ratings and leakage-safe features | ✅ done |
-| 3 | LightGBM + calibration, walk-forward backtest, betting simulation | next |
-| 4 | FastAPI endpoints and Next.js dashboard | planned |
+| 3 | LightGBM + calibration, walk-forward backtest, betting simulation | ✅ done ([report](backend/reports/latest/backtest.md)) |
+| 4 | FastAPI endpoints and Next.js dashboard | next, once real-data results are in |
 
 ## Repository layout
 
@@ -35,6 +35,7 @@ cd backend
 uv sync
 uv run spinedge demo      # synthetic data -> SQLite, prints a summary
 uv run spinedge features  # leakage-free features + quick sanity check
+uv run spinedge backtest  # walk-forward backtest + markdown report with charts
 uv run pytest
 
 # Docker

@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 from sqlalchemy import func, select
 
-from spinedge.config import DATA_DIR
+from spinedge.config import BACKEND_DIR, DATA_DIR
 from spinedge.db.models import Match, OddsSnapshot, Player
 from spinedge.db.session import get_engine, init_db, make_session_factory
 from spinedge.ingest.importer import CsvFormatError, ImportReport, import_matches, import_odds
@@ -144,6 +144,76 @@ def features(
         brier = float(((p - y) ** 2).mean())
         acc = float(((p > 0.5) == (y == 1)).mean())
         typer.echo(f"{col:<22}{logloss:>10.4f}{brier:>10.4f}{acc:>10.3f}")
+
+
+@app.command()
+def backtest(
+    out: Annotated[Path, typer.Option(help="Report folder.")] = BACKEND_DIR / "reports" / "latest",
+    threshold: Annotated[float, typer.Option(help="Minimum edge to bet, e.g. 0.03.")] = 0.03,
+    price_source: Annotated[str, typer.Option(help="best | average price across books.")] = "best",
+    kelly_fraction: Annotated[float, typer.Option(help="Fraction of full Kelly.")] = 0.25,
+    max_stake: Annotated[float, typer.Option(help="Hard cap per bet, share of bankroll.")] = 0.02,
+    calibration: Annotated[str, typer.Option(help="platt | isotonic | none.")] = "platt",
+    min_train_days: Annotated[int, typer.Option(help="History before the first fold.")] = 90,
+) -> None:
+    """Walk-forward backtest: model vs baselines, betting simulation, markdown report."""
+    from spinedge.backtest.betting import BettingConfig
+    from spinedge.backtest.report import default_models, row, run_backtest, write_report
+    from spinedge.backtest.walkforward import WalkForwardConfig
+    from spinedge.db.queries import load_matches, load_odds_snapshots
+    from spinedge.features import build_features
+
+    if price_source not in ("best", "average"):
+        raise typer.BadParameter("price-source must be 'best' or 'average'")
+    if calibration not in ("platt", "isotonic", "none"):
+        raise typer.BadParameter("calibration must be 'platt', 'isotonic' or 'none'")
+
+    with make_session_factory(get_engine())() as session:
+        matches = load_matches(session)
+        snaps = load_odds_snapshots(session)
+    if matches.empty:
+        typer.secho("No matches in the database. Run `spinedge import` first.", fg="red")
+        raise typer.Exit(code=1)
+
+    typer.echo(f"Building features for {len(matches):,} matches...")
+    table = build_features(matches, snaps)
+    typer.echo("Running walk-forward validation (this trains one model per month)...")
+    result = run_backtest(
+        table,
+        snaps,
+        WalkForwardConfig(
+            min_train_days=min_train_days,
+            models=default_models(calibration),  # type: ignore[arg-type]
+        ),
+        BettingConfig(
+            edge_threshold=threshold,
+            price_source=price_source,  # type: ignore[arg-type]
+            kelly_fraction=kelly_fraction,
+            max_stake_fraction=max_stake,
+        ),
+    )
+    synthetic = matches["external_id"].astype(str).str.startswith("SYN-").all()
+    note = (
+        "**Synthetic data.** The simulator's opening line is deliberately noisy and its "
+        "closing line is close to the truth. So betting at opening odds *should* find value "
+        "(a positive control) and betting at closing odds should not (a negative control). "
+        "These results show the pipeline works. They are not evidence of an edge in real "
+        "markets."
+        if synthetic
+        else ""
+    )
+    path = write_report(result, out, data_note=note, n_matches=len(matches))
+    typer.secho(f"Report written to {path}", fg="green")
+    m, v = result.metrics, result.vs_close
+    for name in m.index:
+        typer.echo(
+            f"  {name:<16} log loss {m.loc[name, 'log_loss']:.4f}  "
+            f"vs closing {v.loc[name, 'mean']:+.4f}"
+        )
+    s = row(result.scenarios, "opening/flat")
+    typer.echo(
+        f"  bets (opening, flat): {int(s['bets'])}  ROI {s['roi']:+.1%}  CLV {s['clv']:+.1%}"
+    )
 
 
 @app.command()

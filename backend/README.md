@@ -25,6 +25,8 @@ uv run spinedge synth --days 365 --seed 42 # write data/sample/*.csv
 uv run spinedge import --matches path/to/matches.csv --odds path/to/odds.csv
 uv run spinedge stats
 uv run spinedge features                   # build data/features.csv + quick sanity check
+uv run spinedge backtest                   # walk-forward backtest -> reports/latest/backtest.md
+uv run spinedge backtest --threshold 0.05 --price-source average --calibration isotonic
 ```
 
 Imports can be re-run safely: existing rows are updated, not duplicated.
@@ -82,7 +84,9 @@ src/spinedge/
 ├── ingest/            score rules, row validation, CSV importer, synthetic generator
 ├── odds/              odds <-> probability, margin removal, opening/closing lines
 ├── ratings/           rating-system interface + Elo (Glicko-2 later)
-└── features/          leakage-free feature builder, market probabilities
+├── features/          leakage-free feature builder, market probabilities, A/B mirroring
+├── models/            LightGBM match model, Platt / isotonic calibration
+└── backtest/          walk-forward validation, metrics, betting simulation, report
 ```
 
 ## Ratings and features
@@ -161,6 +165,88 @@ ground truth:
 `truth_matches.csv` / `truth_players.csv` hold the real probabilities for
 checking calibration later. Synthetic results prove that the pipeline works.
 They are **not** evidence of an edge in real markets.
+
+## Model and backtest
+
+### Models compared
+
+| name | what it is |
+|---|---|
+| `elo` | Elo probability alone (baseline) |
+| `market_open`, `market_close` | bookmaker probability with the margin removed (baselines) |
+| `lgbm` | LightGBM + Platt calibration, **the main model** |
+| `lgbm_isotonic` | same model with isotonic calibration |
+| `lgbm_no_market` | same model without any odds input: is there signal independent of the market? |
+
+How the LightGBM model works:
+
+- **Starts from a prior and learns corrections.** Each prediction begins at the
+  log-odds of the opening market (or Elo when there are no odds), and the trees
+  only learn adjustments. Building probabilities from scratch scored worse than
+  the opening market it was given as an input.
+- **Symmetric.** It trains on both orientations of every match (A/B swapped)
+  and averages them, so P(A wins) + P(B wins) = 1 exactly.
+- **Calibrated on recent data.** The most recent 20% of each training window is
+  held out to fit the calibrator. Platt is the default because isotonic
+  overfit the small calibration sets in early folds (log loss 0.5079 vs 0.5008).
+- **Never sees the closing line.** Closing odds are only known at kick-off.
+
+### Walk-forward validation
+
+After 90 days of history, every calendar month is predicted by models trained
+only on earlier completed matches (the first 30 days are skipped while ratings
+settle). A test asserts that the training data always ends before the test
+month starts. Random splits are never used.
+
+### Metrics
+
+Log loss, Brier score, accuracy and expected calibration error (ECE), plus a
+**paired** log-loss comparison against the closing line with a 95% interval.
+Scoring both on the same matches gives a much tighter comparison than two
+separate averages.
+
+### Betting simulation
+
+- **Value bet:** model probability minus the price's raw implied probability
+  (1/odds, margin included) ≥ threshold (default 3%). Only the better side is bet.
+- **Price:** opening odds by default. The report also shows the same signals
+  bet at closing odds, the hardest benchmark. Best price across bookmakers by
+  default (`--price-source average` is more conservative).
+- **Staking:** flat 1 unit, or fractional Kelly (0.25×) with a **hard cap of 2%
+  of the bankroll** per bet.
+- **Reported:** bets, ROI with a 95% interval, max drawdown, CLV (expected
+  return at the margin-free closing line), share of bets that beat the
+  closing price, and threshold sensitivity.
+
+### Current results (synthetic data)
+
+Full report: [reports/latest/backtest.md](reports/latest/backtest.md). 9 monthly
+folds, 9,640 completed test matches.
+
+| model | log loss | vs closing line (95% CI) |
+|---|---|---|
+| LightGBM (Platt) | 0.5008 | +0.0076 (+0.0051 to +0.0102) |
+| Opening market | 0.5019 | +0.0088 |
+| Elo only | 0.5134 | +0.0203 |
+| Closing market | 0.4931 | – |
+
+| betting (LightGBM, 3% threshold, flat) | bets | ROI (95% CI) | CLV |
+|---|---|---|---|
+| at opening odds | 1,700 | +16.1% (+7.0% to +25.2%) | +10.5% |
+| at closing odds | 3,181 | −1.1% (−6.6% to +4.4%) | −3.7% |
+
+**How to read this:** the simulator's opening line is deliberately noisy, and
+its closing line is close to the truth. The backtest therefore has a positive
+and a negative control:
+
+- It finds real value at opening odds. CLV is positive and rises with the edge
+  threshold.
+- It finds no edge against the efficient closing line, where losing about the
+  bookmaker margin is the correct answer.
+
+The model is well calibrated (ECE 0.007, the same as the closing line) but
+does not beat the closing line on log loss. **None of this says anything about
+real markets.** The real test is running the same command on your own data.
 
 ## Development
 
