@@ -161,7 +161,7 @@ def test_calls_to_one_endpoint_are_paced(tmp_path: Path) -> None:
     client, sleeps = make_client(tmp_path, api)
     client.historical_odds("a", ["pinnacle"])
     client.historical_odds("b", ["pinnacle"])
-    assert len(sleeps) == 1 and 4.0 < sleeps[0] <= 5.0
+    assert len(sleeps) == 1 and 5.0 < sleeps[0] <= 6.0
 
 
 def test_404_means_no_data(tmp_path: Path) -> None:
@@ -319,7 +319,7 @@ def test_sync_respects_the_budget(tmp_path: Path) -> None:
         client, state, tournaments=[36349], bookmaker="pinnacle",
         history_bookmakers=["pinnacle"], max_results=5, now=NOW,
     )  # fmt: skip
-    assert [c[0] for c in api.calls] == ["fixtures"]
+    assert [c[0] for c in api.calls] == ["account", "fixtures"]
     assert any("budget" in n.lower() for n in report.notes)
     assert len(state.fixtures) == 4  # what was fetched is kept
 
@@ -408,3 +408,65 @@ def test_raw_responses_are_valid_json(tmp_path: Path) -> None:
     run_sync(tmp_path, live_api())
     for path in (tmp_path / "raw").rglob("*.json"):
         json.loads(path.read_text())
+
+
+def test_rate_limited_calls_wait_and_retry(tmp_path: Path) -> None:
+    replies = [
+        httpx.Response(
+            429, json={"error": {"code": "RATE_LIMITED", "message": "slow", "retryMs": 7000}}
+        ),
+        httpx.Response(200, json={"bookmakers": {}}),
+    ]
+    api = FakeApi({"historical-odds": lambda p: replies.pop(0)})
+    client, sleeps = make_client(tmp_path, api)
+    assert client.historical_odds("id1", ["sbobet"]) == {"bookmakers": {}}
+    assert 7.0 < max(sleeps) < 8.0
+
+
+def test_ledger_follows_the_server_count(tmp_path: Path) -> None:
+    ledger = UsageLedger.load(tmp_path / "usage.json", 240)
+    ledger.record("fixtures")
+    ledger.observe_server_count(5)  # 4 requests made elsewhere (e.g. a manual test)
+    assert ledger.used() == 5
+    ledger.record("odds")
+    ledger.observe_server_count(6)
+    assert ledger.used() == 6
+    assert UsageLedger.load(tmp_path / "usage.json", 240).used() == 6
+
+
+def test_account_usage_reads_the_active_subscription() -> None:
+    payload = {
+        "current_subscription_id": "s2",
+        "subscriptions": [
+            {"subscription_id": "s1", "is_active": False, "request_count": 99, "request_limit": 1},
+            {"subscription_id": "s2", "is_active": True, "request_count": 4, "request_limit": 250},
+        ],
+    }
+    assert parse.account_usage(payload) == (4, 250)
+    assert parse.account_usage({"subscriptions": []}) is None
+
+
+def test_parse_scores_real_table_tennis_response() -> None:
+    def score(a: int, b: int) -> dict[str, Any]:
+        return {"participant1Score": a, "participant2Score": b, "updatedAt": "x", "startedAt": "x"}
+
+    payload = {
+        "fixtureId": "id2503634977113768",
+        "scores": {
+            "periods": {
+                "result": score(3, 0),
+                "p1": score(11, 7),
+                "p2": score(11, 3),
+                "p3": score(11, 6),
+                "fulltime": score(3, 0),
+            }
+        },
+    }
+    r = parse.parse_scores(payload)
+    assert (r.sets_a, r.sets_b, r.set_scores) == (3, 0, "11-7,11-3,11-6")
+
+
+def test_in_play_history_gives_no_pre_match_lines() -> None:
+    start = datetime(2026, 11, 23, 18, 30)
+    payload = history([("2026-11-23T18:40:20.183Z", 2.1)], [("2026-11-23T18:40:20.183Z", 1.66)])
+    assert parse.opening_closing(payload, start) == []

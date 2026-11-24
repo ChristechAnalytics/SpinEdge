@@ -59,9 +59,10 @@ class Settings(BaseSettings):
     """Live database, sync state, raw API responses and the prediction log."""
     live_tournaments: str = "36349"
     """Comma-separated OddsPapi tournament ids (max 5). 36349 = Czech Liga Pro."""
-    live_bookmaker: str = "pinnacle"
-    """Bookmaker whose prices are polled for upcoming matches."""
-    live_history_bookmakers: str = "pinnacle"
+    live_bookmaker: str = "sbobet"
+    """Bookmaker whose prices are polled for upcoming matches. Pinnacle doesn't price
+    Czech Liga Pro; SBOBET does, with the lowest margin of the books that do."""
+    live_history_bookmakers: str = "sbobet,1xbet,unibet"
     """Up to 3 bookmakers for the free historical odds of finished matches."""
     live_monthly_budget: int = 240
     """Billable requests SpinEdge may spend per calendar month (UTC). The free plan

@@ -124,6 +124,11 @@ def fetch(
     report = SyncReport()
     priority = priority or set()
     try:
+        # 0. OddsPapi's own request count (free call), so the budget can't drift.
+        usage = parse.account_usage(client.account())
+        if usage is not None:
+            client.ledger.observe_server_count(usage[0])
+
         # 1. Fixtures around today.
         for tid in tournaments:
             items = client.fixtures(tid, now - timedelta(days=1), now + timedelta(days=2))

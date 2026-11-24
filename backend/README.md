@@ -402,9 +402,16 @@ a real forward test, not a backtest.
   predicts. Until then the UI shows upcoming matches with market odds only.
   The free plan builds history slowly. If you need results faster, a paid
   plan or a free results source would help.
-- **Unconfirmed details.** The table tennis winner market (id 251),
-  tournament ids and the `/scores` shape come from OddsPapi's docs and
-  examples. `live check` confirms them with a real key.
+- **Bookmaker.** Pinnacle doesn't price Czech Liga Pro. Prices come from
+  SBOBET, the lowest-margin of the ~115 books that do (about 5%). Change it
+  with `SPINEDGE_LIVE_BOOKMAKER`.
+- **Thin price history.** The free historical odds often hold only a few
+  in-play prices, which are ignored. The pre-match prices SpinEdge records
+  at each sync are the main source, so the more often you sync, the better
+  the opening and closing lines.
+- **Confirmed with a real key (Nov 2026).** Winner market id 251, outcomes
+  251/252, tournament ids, the `/scores` shape (`scores.periods` with
+  `p1`…`p7`, `result`, `fulltime`), and the account's request count.
 - **Personal use.** OddsPapi's terms say the key is personal and the data
   can't be resold or redistributed.
 

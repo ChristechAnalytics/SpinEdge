@@ -232,3 +232,22 @@ def parse_scores(payload: Any) -> MatchResult:
         raise ParseError(f"no final score in scores payload; keys: {sorted(scores)}")
     sa, sb = total
     return MatchResult(sa, sb, (), 2 * max(sa, sb) - 1)
+
+
+# --- account ------------------------------------------------------------------
+
+
+def account_usage(payload: Any) -> tuple[int, int] | None:
+    """``(request_count, request_limit)`` of the active subscription in ``/account``."""
+    if not isinstance(payload, dict):
+        return None
+    subs = [s for s in payload.get("subscriptions") or [] if isinstance(s, dict)]
+    current = payload.get("current_subscription_id")
+    chosen = [s for s in subs if s.get("subscription_id") == current] or [
+        s for s in subs if s.get("is_active")
+    ]
+    for sub in chosen:
+        count, limit = sub.get("request_count"), sub.get("request_limit")
+        if isinstance(count, int) and isinstance(limit, int):
+            return count, limit
+    return None

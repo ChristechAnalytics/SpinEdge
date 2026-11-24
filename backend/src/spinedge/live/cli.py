@@ -57,8 +57,10 @@ def check(
     with _client(settings) as client:
         typer.echo(f"Budget: {client.ledger.used()} of {client.ledger.budget} used this month")
         try:
-            account = client.account()
-            typer.echo(f"\n/account (free): {_shape(account)}")
+            usage = parse.account_usage(client.account())
+            if usage is not None:
+                client.ledger.observe_server_count(usage[0])
+                typer.echo(f"\n/account (free): OddsPapi counts {usage[0]} of {usage[1]} requests")
 
             tours = client.tournaments()
             typer.secho(

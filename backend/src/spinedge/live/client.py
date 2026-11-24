@@ -42,12 +42,18 @@ MIN_INTERVAL_S: dict[str, float] = {
     "account": 1.0,
     "fixtures": 2.0,
     "settlements": 2.0,
-    "historical-odds": 5.0,
+    "historical-odds": 6.0,
 }
 """Minimum seconds between two calls to the same endpoint (OddsPapi docs)."""
 
 FREE_ENDPOINTS = frozenset({"account", "historical-odds"})
 """Endpoints that do not use the monthly quota."""
+
+
+OTHER_USAGE = "other"
+"""Ledger entry for requests OddsPapi counted that SpinEdge didn't make itself."""
+MAX_RATE_LIMIT_RETRIES = 2
+MAX_RETRY_WAIT_S = 60.0
 
 
 class OddsPapiError(RuntimeError):
@@ -102,6 +108,16 @@ class UsageLedger:
     def record(self, endpoint: str) -> None:
         month = self.months.setdefault(self.month_key(), {})
         month[endpoint] = month.get(endpoint, 0) + 1
+        self._save()
+
+    def observe_server_count(self, count: int) -> None:
+        """Align with OddsPapi's own count (e.g. requests made outside SpinEdge)."""
+        month = self.months.setdefault(self.month_key(), {})
+        own = sum(v for k, v in month.items() if k != OTHER_USAGE)
+        month[OTHER_USAGE] = max(count - own, 0)
+        self._save()
+
+    def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.months, indent=2, sort_keys=True), encoding="utf-8")
 
@@ -157,28 +173,35 @@ class OddsPapiClient:
         """GET ``/v4/<endpoint>``. Returns parsed JSON, or None for "no data" (404)."""
         params = dict(params or {})
         billable = endpoint not in FREE_ENDPOINTS
-        if billable:
-            self.ledger.check(endpoint)
-        self._pace(endpoint)
-        response = self._http.get(f"/{endpoint}", params={**params, "apiKey": self._key})
-        if billable and response.status_code != 401:
-            # OddsPapi counts every processed call, errors included (401 = rejected early).
-            self.ledger.record(endpoint)
+        for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+            if billable:
+                self.ledger.check(endpoint)
+            self._pace(endpoint)
+            response = self._http.get(f"/{endpoint}", params={**params, "apiKey": self._key})
+            if billable and response.status_code != 401:
+                # OddsPapi counts every processed call, errors included (401 = rejected early).
+                self.ledger.record(endpoint)
 
-        if response.status_code == 404:
-            return None
-        if response.status_code >= 400:
-            code, message = "HTTP_ERROR", response.text[:200]
+            if response.status_code == 404:
+                return None
+            if response.status_code < 400:
+                data = response.json()
+                self._save_raw(endpoint, params, data)
+                return data
+
+            code, message, retry_ms = "HTTP_ERROR", response.text[:200], None
             try:
                 err = response.json().get("error", {})
                 code, message = err.get("code", code), err.get("message", message)
+                retry_ms = err.get("retryMs")
             except (ValueError, AttributeError):
                 pass
+            if code == "RATE_LIMITED" and attempt < MAX_RATE_LIMIT_RETRIES:
+                wait = (retry_ms or 5000) / 1000 + 0.5
+                self._sleep(min(wait, MAX_RETRY_WAIT_S))
+                continue
             raise OddsPapiError(response.status_code, code, message)
-
-        data = response.json()
-        self._save_raw(endpoint, params, data)
-        return data
+        raise AssertionError("unreachable")
 
     def _save_raw(self, endpoint: str, params: dict[str, Any], data: Any) -> None:
         if self.raw_dir is None:
