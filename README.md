@@ -15,7 +15,7 @@ features come after that question has an honest answer.
 | 2 | Elo ratings and leakage-safe features | ✅ done |
 | 3 | LightGBM + calibration, walk-forward backtest, betting simulation | ✅ done (reports: [real data](backend/reports/setka_2022/backtest.md), [synthetic](backend/reports/synthetic/backtest.md)) |
 | 3.5 | LLM analyst layer (Gemini or Claude): structured, cached, logged analyses + adjustment toggle | ✅ built; first live run pending |
-| 4 | FastAPI endpoints and Next.js dashboard (incl. "Analyst view" panel) | next |
+| 4 | FastAPI endpoints and Next.js dashboard (incl. "Analyst view" panel) | ✅ first version (Docker setup still to update) |
 
 ## Repository layout
 
@@ -39,9 +39,12 @@ uv run spinedge features  # leakage-free features + quick sanity check
 uv run spinedge backtest  # walk-forward backtest + markdown report with charts
 uv run pytest
 
-# Docker
-docker compose up --build
+# The UI: two terminals
+uv run spinedge serve     # API on http://127.0.0.1:8077 (docs at /docs)
+cd ../frontend && npm install && npm run dev   # UI on http://localhost:3000
 ```
+
+See [frontend/README.md](frontend/README.md) for the pages and the analyst view.
 
 Using your own data:
 
