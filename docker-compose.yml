@@ -1,0 +1,13 @@
+# Phase 1: runs the backend data pipeline (synthetic data -> SQLite) once.
+# Phase 4 adds the API server and the Next.js frontend here.
+services:
+  backend:
+    build: ./backend
+    env_file:
+      - path: ./backend/.env
+        required: false
+    volumes:
+      - backend-data:/app/data
+
+volumes:
+  backend-data:
