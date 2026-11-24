@@ -26,6 +26,8 @@ uv run spinedge import --matches path/to/matches.csv --odds path/to/odds.csv
 uv run spinedge stats
 uv run spinedge features                   # build data/features.csv + quick sanity check
 uv run spinedge backtest                   # walk-forward backtest -> reports/latest/backtest.md
+uv run spinedge convert-setka datasets/setka_2022/raw/Setka.csv   # real Kaggle data -> matches.csv
+uv run spinedge --db data/other.db stats   # --db picks a separate SQLite file for any command
 uv run spinedge backtest --threshold 0.05 --price-source average --calibration isotonic
 ```
 
@@ -218,9 +220,30 @@ separate averages.
   return at the margin-free closing line), share of bets that beat the
   closing price, and threshold sensitivity.
 
-### Current results (synthetic data)
+### Results on real data (Setka Cup, June–July 2022)
 
-Full report: [reports/latest/backtest.md](reports/latest/backtest.md). 9 monthly
+Full report: [reports/setka_2022/backtest.md](reports/setka_2022/backtest.md).
+Dataset: [datasets/setka_2022](datasets/setka_2022/README.md) (CC0, 7,846 matches,
+565 players, **no odds**). Weekly folds, 6,131 test matches.
+
+| model | log loss | Brier | accuracy | ECE | vs Elo (95% CI) |
+|---|---|---|---|---|---|
+| LightGBM (Platt) | **0.6713** | 0.2395 | 58.8% | **0.009** | −0.0123 (−0.0166 to −0.0080) |
+| LightGBM (isotonic) | 0.6836 | 0.2412 | 58.5% | 0.018 | +0.0000 |
+| Elo only | 0.6836 | 0.2451 | 56.5% | 0.051 | – |
+| coin flip | 0.6931 | 0.2500 | 50% | – | – |
+
+- Real Setka matches are close to coin flips. The model's gain over Elo is
+  modest, but it shows up in **every one of the 4 test weeks**.
+- **Elo alone is overconfident** on real data (ECE 0.051), and calibration fixes it.
+- The biggest drivers are Elo difference, **head-to-head record** and set-win
+  percentage. That fits a league where the same players meet repeatedly.
+- With no odds there is **no market comparison and no betting result**. Whether
+  this beats bookmakers is still unanswered and needs a dataset with odds.
+
+### Results on synthetic data
+
+Full report: [reports/synthetic/backtest.md](reports/synthetic/backtest.md). 9 monthly
 folds, 9,640 completed test matches.
 
 | model | log loss | vs closing line (95% CI) |

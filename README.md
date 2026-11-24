@@ -13,7 +13,7 @@ features come after that question has an honest answer.
 |---|---|---|
 | 1 | Data layer: schema, CSV importer, synthetic data | ✅ done |
 | 2 | Elo ratings and leakage-safe features | ✅ done |
-| 3 | LightGBM + calibration, walk-forward backtest, betting simulation | ✅ done ([report](backend/reports/latest/backtest.md)) |
+| 3 | LightGBM + calibration, walk-forward backtest, betting simulation | ✅ done (reports: [real data](backend/reports/setka_2022/backtest.md), [synthetic](backend/reports/synthetic/backtest.md)) |
 | 4 | FastAPI endpoints and Next.js dashboard | next, once real-data results are in |
 
 ## Repository layout
@@ -48,6 +48,18 @@ Using your own data:
 cd backend
 uv run spinedge import --matches /path/matches.csv --odds /path/odds.csv
 ```
+
+## Datasets
+
+| dataset | what | odds | licence |
+|---|---|---|---|
+| [`backend/datasets/setka_2022`](backend/datasets/setka_2022/README.md) | **real** Setka Cup results, 7,846 matches, June–July 2022 | no | CC0 |
+| synthetic (`spinedge synth`) | simulated year with known ground truth | yes | generated |
+
+**Results on real data:** the model beats Elo by 0.0123 log loss per match
+(95% CI 0.008–0.017) and in every test week, and it is far better calibrated
+(ECE 0.009 vs 0.051). Market comparison and betting need a dataset with odds,
+which the free real data doesn't have.
 
 ## Data policy
 

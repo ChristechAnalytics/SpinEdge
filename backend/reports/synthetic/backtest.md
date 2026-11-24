@@ -1,12 +1,12 @@
 # SpinEdge backtest report
 
-Generated 2026-11-24 11:38 UTC.
+Generated 2026-11-24 12:05 UTC.
 
 > **Synthetic data.** The simulator's opening line is deliberately noisy and its closing line is close to the truth. So betting at opening odds *should* find value (a positive control) and betting at closing odds should not (a negative control). These results show the pipeline works. They are not evidence of an edge in real markets.
 
 ## Summary
 
-- Walk-forward validation: 9 monthly folds, 9,640 completed test matches from 2025-04-01 to 2025-12-29 (out of 13,140 matches in the database).
+- Walk-forward validation: 9 test periods, 9,640 completed test matches from 2025-04-01 to 2025-12-29 (out of 13,140 matches in the database).
 - **The model does not beat the closing line.** Its log loss is worse by 0.0076 (95% CI 0.0051 to 0.0102).
 - Against the **opening** line the model is better by 0.0012 log loss per match.
 - Calibration error (ECE) of the model: 0.007 vs 0.007 for the closing line.
@@ -15,9 +15,9 @@ Generated 2026-11-24 11:38 UTC.
 
 ## Probability quality
 
-Scored on completed test matches that have closing odds. Lower log loss and Brier are better; ECE is the average calibration gap.
+Scored on completed test matches. Lower log loss and Brier are better; ECE is the average calibration gap. The benchmark is the **closing line**.
 
-| Model | Log loss | Brier | Accuracy | ECE | vs closing (log loss) | 95% CI |
+| Model | Log loss | Brier | Accuracy | ECE | vs closing line | 95% CI |
 |---|---|---|---|---|---|---|
 | LightGBM (Platt) | 0.5008 | 0.1668 | 75.0% | 0.0068 | +0.0076 | +0.0051 to +0.0102 |
 | LightGBM (isotonic) | 0.5079 | 0.1676 | 75.0% | 0.0110 | +0.0148 | +0.0098 to +0.0199 |
@@ -26,7 +26,7 @@ Scored on completed test matches that have closing odds. Lower log loss and Brie
 | Opening market | 0.5019 | 0.1673 | 74.8% | 0.0149 | +0.0088 | +0.0062 to +0.0114 |
 | Closing market | 0.4931 | 0.1638 | 75.6% | 0.0075 | +0.0000 | +0.0000 to +0.0000 |
 
-“vs closing” is the paired per-match log-loss difference against the closing line (negative = better than the closing line).
+“vs closing line” is the paired per-match log-loss difference (negative = better than the closing line).
 
 ### Calibration
 
@@ -47,21 +47,21 @@ Scored on completed test matches that have closing odds. Lower log loss and Brie
 
 Calibration table for LightGBM (Platt).
 
-### By month
+### By test period
 
-![Monthly log loss](monthly_log_loss.png)
+![Log loss by period](log_loss_by_period.png)
 
-| Month | Matches | Model | Closing | Difference |
+| Period starting | Matches | Model | Closing line | Difference |
 |---|---|---|---|---|
-| 2025-04 | 1,058 | 0.5190 | 0.5088 | +0.0102 |
-| 2025-05 | 1,096 | 0.5083 | 0.4956 | +0.0128 |
-| 2025-06 | 1,061 | 0.5028 | 0.5034 | -0.0006 |
-| 2025-07 | 1,086 | 0.5213 | 0.5132 | +0.0081 |
-| 2025-08 | 1,098 | 0.5079 | 0.4987 | +0.0093 |
-| 2025-09 | 1,061 | 0.5062 | 0.5029 | +0.0034 |
-| 2025-10 | 1,101 | 0.5016 | 0.4908 | +0.0109 |
-| 2025-11 | 1,063 | 0.4729 | 0.4619 | +0.0110 |
-| 2025-12 | 1,016 | 0.4643 | 0.4611 | +0.0033 |
+| 2025-04-01 | 1,058 | 0.5190 | 0.5088 | +0.0102 |
+| 2025-05-01 | 1,096 | 0.5083 | 0.4956 | +0.0128 |
+| 2025-06-01 | 1,061 | 0.5028 | 0.5034 | -0.0006 |
+| 2025-07-01 | 1,086 | 0.5213 | 0.5132 | +0.0081 |
+| 2025-08-01 | 1,098 | 0.5079 | 0.4987 | +0.0093 |
+| 2025-09-01 | 1,061 | 0.5062 | 0.5029 | +0.0034 |
+| 2025-10-01 | 1,101 | 0.5016 | 0.4908 | +0.0109 |
+| 2025-11-01 | 1,063 | 0.4729 | 0.4619 | +0.0110 |
+| 2025-12-01 | 1,016 | 0.4643 | 0.4611 | +0.0033 |
 
 ## Betting simulation
 
@@ -125,7 +125,7 @@ Top features by total gain (one model fitted on all labelled matches; for illust
 ## Method
 
 - Features use only information available before each match starts (see `tests/test_leakage.py`). The closing line is never a model input.
-- Walk-forward: each month is predicted by models trained only on earlier completed matches. No random splits.
+- Walk-forward: each test period is predicted by models trained only on earlier completed matches. No random splits.
 - LightGBM starts from the opening-market log-odds (Elo when there are no odds) and learns corrections. It trains on both A/B orientations, and is calibrated on the most recent 20% of each training window.
 - ROI intervals assume independent bets. They are a rough guide, not a guarantee.
 
