@@ -16,7 +16,12 @@ from spinedge.analyst.context import build_context, match_history
 from spinedge.analyst.prompts import PromptTemplate, input_hash, load_template
 from spinedge.analyst.providers import DEFAULT_MODELS
 from spinedge.analyst.research import as_context as research_context
-from spinedge.analyst.research import latest_research, run_research
+from spinedge.analyst.research import (
+    failure_message,
+    latest_research,
+    research_paused,
+    run_research,
+)
 from spinedge.analyst.schemas import MatchContext
 from spinedge.analyst.service import view_of
 from spinedge.api import schemas as s
@@ -727,6 +732,8 @@ def get_analysis(request: Request, match_id: int) -> s.AnalystResponse:
             )
         ).first()
         unavailable = _research_available(store, settings, template, match_id)
+        if unavailable is None and research is None and research_paused(session):
+            unavailable = failure_message("429 quota")
         return _analyst_response(
             settings, ctx, row, model_name, template.tag, research, unavailable
         )
@@ -756,16 +763,21 @@ def generate_analysis(request: Request, match_id: int, refresh: bool = False) ->
     with request.app.state.session_factory() as session:
         research = latest_research(session, match_id) if template.uses_web else None
         if unavailable is None and (refresh or research is None):
-            fresh = run_research(
-                session,
-                provider,
-                template,
-                store.match(match_id),
-                now=store.now.to_pydatetime(),
-                log_dir=settings.llm_log_dir,
-            )
-            if fresh.status == "ok":
-                research = fresh
+            if research_paused(session):
+                unavailable = failure_message("429 quota")
+            else:
+                fresh = run_research(
+                    session,
+                    provider,
+                    template,
+                    store.match(match_id),
+                    now=store.now.to_pydatetime(),
+                    log_dir=settings.llm_log_dir,
+                )
+                if fresh.status == "ok":
+                    research = fresh
+                elif research is None:
+                    unavailable = failure_message(fresh.error)
         ctx = _context(store, settings, match_id, template, research)
         service = AnalystService(session, AnalystClient(provider, template), settings.llm_log_dir)
         row = service.analyze(ctx, refresh=refresh)

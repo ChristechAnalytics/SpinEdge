@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -22,6 +22,7 @@ from spinedge.analyst.prompts import PromptTemplate
 from spinedge.analyst.providers import LLMProvider, ProviderError
 from spinedge.analyst.schemas import WebResearch, WebSourceRef
 from spinedge.db.models import MatchResearch
+from spinedge.timeutils import utcnow
 
 RESEARCH_SYSTEM = (
     "You are a careful sports researcher. You search the web and report only facts you "
@@ -40,6 +41,37 @@ def latest_research(session: Session, match_id: int) -> MatchResearch | None:
         .where(MatchResearch.match_id == match_id, MatchResearch.status == "ok")
         .order_by(MatchResearch.created_at.desc(), MatchResearch.id.desc())
     ).first()
+
+
+QUOTA_PAUSE = timedelta(hours=1)
+"""After a quota error, web research is skipped for this long instead of failing again."""
+
+
+def is_quota_error(error: str | None) -> bool:
+    """True for a provider rate-limit or quota error (HTTP 429)."""
+    return bool(error) and ("429" in str(error) or "quota" in str(error).lower())
+
+
+def research_paused(session: Session) -> bool:
+    """True when web research hit a quota error recently, for any match."""
+    since = utcnow() - QUOTA_PAUSE
+    rows = session.scalars(
+        select(MatchResearch.error).where(
+            MatchResearch.status == "error", MatchResearch.created_at >= since
+        )
+    ).all()
+    return any(is_quota_error(e) for e in rows)
+
+
+def failure_message(error: str | None) -> str:
+    """Why web research is missing from an analysis, in plain words."""
+    if is_quota_error(error):
+        return (
+            "Web research skipped: the Google Search quota on your Gemini key is used up "
+            "(it usually resets within a day). This analysis uses the odds and match "
+            "history only."
+        )
+    return f"Web research failed ({error}). This analysis uses the odds and match history only."
 
 
 def as_context(row: MatchResearch | None) -> WebResearch | None:

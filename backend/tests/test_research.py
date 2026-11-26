@@ -149,6 +149,22 @@ def test_failed_research_does_not_block_the_analysis(
     assert made["status"] == "ok" and made["research"] is None
     ctx = json.loads(fake.prompts[0].split("<match_data>")[1].split("</match_data>")[0])
     assert ctx["web_research"] is None
+    assert "quota" in made["web_research_unavailable"]
+
+
+def test_quota_error_pauses_research(
+    live_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeProvider(fail_research=True)
+    monkeypatch.setattr("spinedge.analyst.providers.make_provider", lambda *a, **k: fake)
+    match_id = _upcoming_id(live_client)
+    live_client.post(f"/analyst/{match_id}")
+    again = live_client.post(f"/analyst/{match_id}?refresh=true").json()
+    # The quota error pauses research: no second search, and the reason is shown.
+    assert fake.research_calls == 1
+    assert again["status"] == "ok" and "quota" in again["web_research_unavailable"]
+    shown = live_client.get(f"/analyst/{match_id}").json()
+    assert "quota" in shown["web_research_unavailable"]
 
 
 def test_no_research_for_finished_matches(

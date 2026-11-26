@@ -165,7 +165,8 @@ class GeminiProvider:
     JSON output is constrained with ``response_mime_type="application/json"``
     plus ``response_json_schema``. Thinking is left at the model's default.
     Rate-limit (429) and overload (5xx) responses are retried with waits of
-    10, 30 and 60 seconds, which matters on the free tier.
+    10, 30 and 60 seconds, which matters on the free tier. Web research is
+    optional, so it gets one attempt: the analysis goes ahead without it.
     """
 
     name = "gemini"
@@ -204,7 +205,7 @@ class GeminiProvider:
             tools=[types.Tool(google_search=types.GoogleSearch())],
             max_output_tokens=MAX_OUTPUT_TOKENS,
         )
-        response = self._generate(user, config)
+        response = self._generate(user, config, waits=())
         reply = self._reply(response)
         if reply.stop == "refusal":
             raise ProviderError(f"research refused ({reply.detail})")
@@ -227,12 +228,12 @@ class GeminiProvider:
             served_model=reply.served_model,
         )
 
-    def _generate(self, contents: str, config: Any) -> Any:
+    def _generate(self, contents: str, config: Any, waits: tuple[float, ...] = RETRY_WAITS) -> Any:
         """``generate_content`` with retries for rate limits, overload and network errors."""
         import httpx2  # the HTTP library google-genai uses
         from google.genai import errors
 
-        for attempt, wait in enumerate((0.0, *RETRY_WAITS)):
+        for attempt, wait in enumerate((0.0, *waits)):
             if wait:
                 log.warning("Gemini busy or rate limited; retrying in %.0fs", wait)
                 self.sleep(wait)
@@ -241,12 +242,12 @@ class GeminiProvider:
                     model=self.model, contents=contents, config=config
                 )
             except errors.APIError as exc:
-                retryable = exc.code in RETRY_STATUS and attempt < len(RETRY_WAITS)
+                retryable = exc.code in RETRY_STATUS and attempt < len(waits)
                 if not retryable:
                     hint = " (check GEMINI_API_KEY)" if exc.code in (401, 403) else ""
                     raise ProviderError(f"API error {exc.code}: {exc.message}{hint}") from exc
             except httpx2.TransportError as exc:  # network problems: worth retrying
-                if attempt >= len(RETRY_WAITS):
+                if attempt >= len(waits):
                     raise ProviderError(f"connection error: {exc}") from exc
             except Exception as exc:  # anything else is a bug or misconfiguration
                 raise ProviderError(f"{type(exc).__name__}: {exc}") from exc

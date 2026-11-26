@@ -19,7 +19,7 @@ from spinedge.analyst.adjust import adjusted_probability, evaluate_adjustment, f
 from spinedge.analyst.client import AnalystClient
 from spinedge.analyst.context import build_context, market_context
 from spinedge.analyst.prompts import input_hash, load_template
-from spinedge.analyst.providers import AnthropicProvider, GeminiProvider
+from spinedge.analyst.providers import AnthropicProvider, GeminiProvider, ProviderError
 from spinedge.analyst.schemas import AnalystView, output_json_schema
 from spinedge.analyst.service import AnalystService, view_of
 from spinedge.db.models import AnalysisStatus, Competition, Match, Player
@@ -415,6 +415,17 @@ def test_gemini_retries_rate_limits_then_succeeds() -> None:
     client, _, waits = _gemini(FakeModels(busy, busy, _gemini_response(json.dumps(VALID))))
     assert client.analyze(_context()).status == AnalysisStatus.OK
     assert waits == [10.0, 30.0]
+
+
+def test_gemini_research_is_not_retried() -> None:
+    from google.genai import errors
+
+    quota = errors.ClientError(429, {"error": {"code": 429, "message": "exceeded quota"}})
+    fake = FakeModels(quota)
+    _, provider, waits = _gemini(fake)
+    with pytest.raises(ProviderError, match="429"):
+        provider.research("system", "user")
+    assert waits == [] and len(fake.calls) == 1
 
 
 def test_gemini_bad_key_is_an_error_not_retried() -> None:
