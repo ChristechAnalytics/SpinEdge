@@ -1,14 +1,14 @@
 "use client";
 
-import { Check, ChevronRight, Clock, Eye, Lock, Star, Trophy, X } from "lucide-react";
+import { Check, ChevronRight, Clock, Lock, Star, TrendingUp, Trophy, X } from "lucide-react";
 import Link from "next/link";
 
 import { Avatar, Badge } from "@/components/ui";
 import type { MatchSummary } from "@/lib/api";
 import type { Pick, Side } from "@/lib/fan-store";
-import { dayLabel, displayName, pct, startsIn, timeOnly } from "@/lib/format";
+import { dayLabel, displayName, odds, pct, signedPct, startsIn, timeOnly, units } from "@/lib/format";
 import { useFanState, usePickAction } from "@/lib/hooks";
-import { POINTS_CORRECT, POINTS_UPSET, scorePick, spinEdgeFavourite } from "@/lib/scoring";
+import { scorePick, spinEdgeFavourite } from "@/lib/scoring";
 import { cn } from "@/lib/utils";
 
 /** Two-sided bar: player A in the A colour, player B in the B colour. */
@@ -38,28 +38,45 @@ export function StatusChip({ m, now }: { m: MatchSummary; now: string }) {
   return <Badge>Final</Badge>;
 }
 
-/** How a settled pick went, in words and icon (never colour alone). */
+/** Prices this long carry the least reliable estimates. */
+export const LONG_SHOT = 5;
+
+/** The value flag in words: never colour alone. */
+export function ValueBadge({ m, compact = false }: { m: MatchSummary; compact?: boolean }) {
+  if (!m.value_side || m.value_ev === null) return null;
+  const name = displayName(m.value_side === "A" ? m.player_a.name : m.player_b.name);
+  return (
+    <Badge tone="good" title={`SpinEdge rates ${name} ${pct(m.value_edge, 1)} points above the market`}>
+      <TrendingUp className="h-3 w-3" aria-hidden />
+      {compact ? `Value ${signedPct(m.value_ev, 0)}` : `Value: ${name} @ ${odds(m.value_price)} · ${signedPct(m.value_ev, 0)} expected`}
+      {(m.value_price ?? 0) >= LONG_SHOT && " · long shot"}
+    </Badge>
+  );
+}
+
+/** How a tracked bet went, in words and icon. */
 export function PickOutcome({ pick, m, compact = false }: { pick: Pick; m: MatchSummary; compact?: boolean }) {
   const s = scorePick(pick, m);
   if (s.outcome === "pending") {
     return (
       <Badge tone="accent">
-        <Check className="h-3 w-3" aria-hidden /> {compact ? "Picked" : "Your pick is in"}
+        <Check className="h-3 w-3" aria-hidden /> {compact ? "Tracked" : `Tracked${pick.odds ? ` at ${odds(pick.odds)}` : ""}`}
       </Badge>
     );
   }
-  if (s.outcome === "void") return <Badge>Pick void (cancelled)</Badge>;
+  if (s.outcome === "void") return <Badge>Void (cancelled)</Badge>;
   if (s.outcome === "won") {
     return (
       <Badge tone="good">
-        <Trophy className="h-3 w-3" aria-hidden /> +{s.points}
-        {!compact && (s.againstSpinEdge ? " Upset call!" : " You called it")}
+        <Trophy className="h-3 w-3" aria-hidden /> {s.profit !== null ? units(s.profit) : "Won"}
+        {!compact && " · won"}
       </Badge>
     );
   }
   return (
     <Badge tone="critical">
-      <X className="h-3 w-3" aria-hidden /> {compact ? "Missed" : "Missed this one"}
+      <X className="h-3 w-3" aria-hidden /> {s.profit !== null ? units(s.profit) : "Lost"}
+      {!compact && " · lost"}
     </Badge>
   );
 }
@@ -77,14 +94,17 @@ type RowProps = {
 function PlayerLine({ m, side, revealed, pick, canPick, onPick, following }: RowProps) {
   const player = side === "A" ? m.player_a : m.player_b;
   const p = m.prob_a === null ? null : side === "A" ? m.prob_a : 1 - m.prob_a;
+  const market = m.market_prob_a === null ? null : side === "A" ? m.market_prob_a : 1 - m.market_prob_a;
+  const price = side === "A" ? m.odds_a : m.odds_b;
   const isWinner = m.winner === side;
   const isLoser = m.winner !== null && !isWinner;
   const picked = pick?.side === side;
   const sets = side === "A" ? m.sets_a : m.sets_b;
   const name = displayName(player.name);
+  const isValue = m.value_side === side;
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-2.5">
       <Avatar id={player.id} name={player.name} size="sm" />
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <Link
@@ -97,52 +117,58 @@ function PlayerLine({ m, side, revealed, pick, canPick, onPick, following }: Row
           {name}
         </Link>
         {following && <Star className="h-3 w-3 shrink-0 fill-warning text-warning" aria-label="Following" />}
-        {picked && (
-          <span className="shrink-0 rounded bg-accent/15 px-1.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
-            Your pick
-          </span>
+        {isValue && m.state === "upcoming" && (
+          <TrendingUp className="h-3.5 w-3.5 shrink-0 text-good" aria-label="Value side" />
         )}
       </div>
       {m.state === "finished" && sets !== null ? (
         <span className={cn("tabular w-6 text-right text-sm", isWinner ? "font-semibold text-text" : "text-text-3")}>
           {sets}
         </span>
-      ) : null}
-      {revealed && p !== null && m.state !== "finished" && (
-        <span className={cn("tabular w-10 text-right text-sm", p >= 0.5 ? "font-semibold text-text" : "text-text-2")}>
-          {pct(p)}
-        </span>
+      ) : (
+        <>
+          {revealed && p !== null && (
+            <span
+              className={cn("tabular w-10 text-right text-sm", p >= 0.5 ? "font-semibold text-text" : "text-text-2")}
+              title={market !== null ? `SpinEdge ${pct(p)} · market ${pct(market)}` : `SpinEdge ${pct(p)}`}
+            >
+              {pct(p)}
+            </span>
+          )}
+          {revealed && market !== null && (
+            <span className="tabular hidden w-10 text-right text-xs text-text-3 sm:inline" title="Market (margin removed)">
+              {pct(market)}
+            </span>
+          )}
+        </>
       )}
-      {canPick && (
+      {canPick ? (
         <button
           type="button"
           onClick={() => onPick(side)}
           aria-pressed={picked}
-          aria-label={`Pick ${name} to win`}
+          aria-label={`Track ${name}${price ? ` at ${odds(price)}` : ""}`}
           className={cn(
-            "h-8 min-w-16 cursor-pointer rounded-lg px-3 text-xs font-semibold transition-colors",
+            "tabular h-8 min-w-14 cursor-pointer rounded-lg px-2.5 text-xs font-semibold transition-colors",
             picked
               ? "bg-accent text-accent-fg"
-              : "border border-border bg-surface text-text hover:border-accent hover:text-accent",
+              : isValue
+                ? "border border-good/50 bg-good/10 text-good-text hover:border-good"
+                : "border border-border bg-surface text-text hover:border-accent hover:text-accent",
           )}
         >
-          {picked ? (
-            <span className="inline-flex items-center gap-1">
-              <Check className="h-3.5 w-3.5" aria-hidden /> Picked
-            </span>
-          ) : (
-            "Pick"
-          )}
+          {picked ? <Check className="mx-auto h-3.5 w-3.5" aria-hidden /> : price ? odds(price) : "Track"}
         </button>
-      )}
+      ) : price && m.state !== "finished" ? (
+        <span className="tabular w-12 text-right text-xs text-text-3">{odds(price)}</span>
+      ) : null}
     </div>
   );
 }
 
 /**
- * A match with everything a fan does with it: pick a winner, see SpinEdge's
- * prediction (revealed after picking unless the fan turned that off), and
- * see how the pick went once the result is in.
+ * A match the way a bettor reads it: best prices, SpinEdge's chance vs the
+ * market's (margin removed), the value flag, and tracking a bet on either side.
  */
 export function MatchCard({ m, now, className }: { m: MatchSummary; now: string; className?: string }) {
   const { fan } = useFanState();
@@ -157,7 +183,13 @@ export function MatchCard({ m, now, className }: { m: MatchSummary; now: string;
   const spinEdgeRight = m.winner !== null && favourite !== null ? m.winner === favourite : null;
 
   return (
-    <article className={cn("rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-text-3/40", className)}>
+    <article
+      className={cn(
+        "rounded-2xl border bg-surface p-4 transition-colors",
+        m.value_side && m.state === "upcoming" ? "border-good/40" : "border-border hover:border-text-3/40",
+        className,
+      )}
+    >
       <header className="mb-3 flex items-center justify-between gap-2">
         <p className="min-w-0 truncate text-xs text-text-3">
           <span className="tabular">
@@ -173,9 +205,14 @@ export function MatchCard({ m, now, className }: { m: MatchSummary; now: string;
         <PlayerLine {...rowProps} side="B" following={fan.isFollowing(m.player_b.id)} />
       </div>
 
-      {revealed && m.prob_a !== null && m.state !== "finished" && m.state !== "cancelled" && (
-        <div className="animate-in mt-3">
+      {revealed && m.prob_a !== null && m.state === "upcoming" && (
+        <div className="animate-in mt-3 space-y-1">
           <ProbSplit p={m.prob_a} size="sm" />
+          <p className="text-[11px] text-text-3">
+            {m.prob_source === "rating" ? "Rating estimate" : "SpinEdge"}
+            {m.market_prob_a !== null && <span className="hidden sm:inline"> · grey: market, margin removed</span>}
+            {" · buttons: best price"}
+          </p>
         </div>
       )}
 
@@ -184,21 +221,23 @@ export function MatchCard({ m, now, className }: { m: MatchSummary; now: string;
           {pick ? (
             <PickOutcome pick={pick} m={m} compact />
           ) : m.state === "upcoming" ? (
-            fan.prefs.showBeforePick ? (
-              <span>Pick a winner: {POINTS_CORRECT} pts, {POINTS_UPSET} if you beat SpinEdge</span>
+            m.value_side ? (
+              <ValueBadge m={m} compact />
+            ) : m.prob_source === "rating" ? (
+              <span>Rating estimate · no value check</span>
+            ) : m.odds_a === null ? (
+              <span>No odds yet</span>
             ) : (
-              <span className="inline-flex items-center gap-1">
-                <Eye className="h-3 w-3" aria-hidden /> Pick to reveal SpinEdge&apos;s call
-              </span>
+              <span>No value at current prices</span>
             )
           ) : m.state === "awaiting_result" ? (
             <span className="inline-flex items-center gap-1">
-              <Lock className="h-3 w-3" aria-hidden /> Picks closed
+              <Lock className="h-3 w-3" aria-hidden /> Started
             </span>
           ) : null}
           {spinEdgeRight !== null && (
             <span className="inline-flex items-center gap-1">
-              · SpinEdge {spinEdgeRight ? "called it" : "missed"}
+              SpinEdge {spinEdgeRight ? "called it" : "missed"}
               {spinEdgeRight ? <Check className="h-3 w-3 text-good" aria-hidden /> : <X className="h-3 w-3" aria-hidden />}
             </span>
           )}
@@ -206,9 +245,9 @@ export function MatchCard({ m, now, className }: { m: MatchSummary; now: string;
         <Link
           href={`/matches/${m.id}`}
           className="inline-flex items-center gap-0.5 text-xs font-medium text-accent hover:underline"
-          aria-label={`Match details: ${displayName(m.player_a.name)} vs ${displayName(m.player_b.name)}`}
+          aria-label={`Analysis: ${displayName(m.player_a.name)} vs ${displayName(m.player_b.name)}`}
         >
-          {m.state === "upcoming" ? "Preview" : "Details"} <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+          Analysis <ChevronRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </footer>
     </article>

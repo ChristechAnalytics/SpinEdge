@@ -21,9 +21,9 @@ import {
   Skeleton,
   Switch,
 } from "@/components/ui";
-import { dateTime, displayName, num, pct } from "@/lib/format";
+import { dateTime, displayName, odds, pct, signedPct, units } from "@/lib/format";
 import { useFanState, useScoredPicks } from "@/lib/hooks";
-import { POINTS_CORRECT, POINTS_UPSET, type ScoredPick } from "@/lib/scoring";
+import { expectedReturn, type ScoredPick } from "@/lib/scoring";
 import { cn } from "@/lib/utils";
 
 type Tab = "open" | "waiting" | "settled";
@@ -59,11 +59,11 @@ export function MyPicksView() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title="My picks"
-        description="Your calls, how they went, and how you compare with SpinEdge. Saved on this device."
+        title="My bets"
+        description="Bets you tracked, scored at the price you tracked them (1 unit each, no real money). Saved on this device."
         action={
-          <LinkButton href="/matches" size="sm">
-            <Target className="h-4 w-4" aria-hidden /> Make picks
+          <LinkButton href="/matches?view=value" size="sm">
+            <Target className="h-4 w-4" aria-hidden /> Find value
           </LinkButton>
         }
       />
@@ -77,24 +77,24 @@ export function MyPicksView() {
       {scored.length === 0 ? (
         <Card>
           <EmptyState
-            title="No picks yet"
+            title="No tracked bets yet"
             icon={<Trophy className="h-7 w-7 text-text-3" aria-hidden />}
             action={
-              <LinkButton href="/matches">
-                Pick your first winner <ArrowRight className="h-4 w-4" aria-hidden />
+              <LinkButton href="/matches?view=value">
+                See value spots <ArrowRight className="h-4 w-4" aria-hidden />
               </LinkButton>
             }
           >
-            Pick who wins upcoming matches. You get {POINTS_CORRECT} points for each correct pick, and {POINTS_UPSET} when you&apos;re
-            right and SpinEdge wasn&apos;t.
+            Tap a price on any upcoming match to track that bet. SpinEdge records the best price at that moment and settles
+            it when the result is in, so you can see whether your judgement makes money before risking any.
           </EmptyState>
         </Card>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <ScoreTile label="Points" value={num(card.points)} hint={`${card.upsets} upset call${card.upsets === 1 ? "" : "s"}`} />
-            <ScoreTile label="Correct picks" value={`${card.correct}/${card.settled}`} hint={card.accuracy === null ? "None settled yet" : pct(card.accuracy)} />
-            <ScoreTile label="Waiting for results" value={num(card.pending)} hint={`${open.length} still open`} />
+            <ScoreTile label="Profit" value={units(card.profit)} hint={`${card.staked} priced bets settled`} />
+            <ScoreTile label="ROI" value={card.roi === null ? "–" : signedPct(card.roi)} hint="profit ÷ units staked" />
+            <ScoreTile label="Winners picked" value={`${card.correct}/${card.settled}`} hint={card.accuracy === null ? "None settled yet" : pct(card.accuracy)} />
             <ScoreTile
               label="Current streak"
               value={
@@ -103,7 +103,7 @@ export function MyPicksView() {
                   {card.currentStreak >= 3 && <Flame className="h-5 w-5 text-serious" aria-label="on fire" />}
                 </span>
               }
-              hint={`Best ${card.bestStreak}`}
+              hint={`Best ${card.bestStreak} · ${card.pending} pending`}
             />
           </div>
 
@@ -111,7 +111,7 @@ export function MyPicksView() {
 
           <section>
             <Segmented
-              label="Pick status"
+              label="Bet status"
               value={tab}
               onChange={setTab}
               options={[
@@ -122,12 +122,12 @@ export function MyPicksView() {
             />
             <Card className="mt-3">
               {shown.length === 0 ? (
-                <EmptyState title={tab === "open" ? "No open picks" : tab === "waiting" ? "Nothing waiting" : "Nothing settled yet"}>
+                <EmptyState title={tab === "open" ? "No open bets" : tab === "waiting" ? "Nothing waiting" : "Nothing settled yet"}>
                   {tab === "open"
-                    ? "Open picks are for matches that haven't started. You can still change them."
+                    ? "Open bets are on matches that haven't started. You can still switch sides."
                     : tab === "waiting"
-                      ? "Picks move here when their match starts, until the result is in."
-                      : "Picks are scored as soon as results come in."}
+                      ? "Bets move here when their match starts, until the result is in."
+                      : "Bets are settled as soon as results come in."}
                 </EmptyState>
               ) : (
                 <ul className="divide-y divide-border">
@@ -169,8 +169,8 @@ function YouVsSpinEdge({ you, spinEdge, settled }: { you: number | null; spinEdg
   return (
     <Card>
       <CardHeader
-        title="You vs SpinEdge"
-        description={`On the ${settled} matches you picked that have finished.`}
+        title="Picking winners: you vs SpinEdge"
+        description={`On the ${settled} matches you tracked that have finished. Remember: winners don't pay unless the price is right.`}
         action={
           <Badge tone={diff > 0 ? "good" : diff === 0 ? "neutral" : "warning"}>
             {diff > 0 ? "You're ahead" : diff === 0 ? "Level" : "SpinEdge leads"}
@@ -199,6 +199,7 @@ function PickRow({ p }: { p: ScoredPick }) {
   const pickedName = displayName(p.side === "A" ? p.playerA : p.playerB);
   const otherName = displayName(p.side === "A" ? p.playerB : p.playerA);
   const pPicked = p.probA === null ? null : p.side === "A" ? p.probA : 1 - p.probA;
+  const ev = p.source === "model" ? expectedReturn(p.probA, p.side, p.odds) : null;
   return (
     <li>
       <Link href={`/matches/${p.matchId}`} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-2/50">
@@ -218,23 +219,25 @@ function PickRow({ p }: { p: ScoredPick }) {
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm text-text">
             <span className="font-semibold">{pickedName}</span>
-            <span className="text-text-3"> to beat </span>
+            {p.odds ? <span className="tabular text-text-2"> @ {odds(p.odds)}</span> : null}
+            <span className="text-text-3"> vs </span>
             {otherName}
           </p>
           <p className="truncate text-xs text-text-3">
             {dateTime(p.startTime)} · {p.competition}
-            {pPicked !== null && ` · SpinEdge gave your pick ${pct(pPicked)}`}
+            {pPicked !== null && ` · SpinEdge ${pct(pPicked)}`}
+            {ev !== null && ` · expected ${signedPct(ev)}`}
           </p>
         </div>
         <div className="shrink-0 text-right">
-          {p.outcome === "won" ? (
-            <Badge tone="good">+{p.points}{p.againstSpinEdge ? " upset" : ""}</Badge>
-          ) : p.outcome === "lost" ? (
-            <Badge tone="critical">Missed</Badge>
+          {p.outcome === "won" || p.outcome === "lost" ? (
+            <Badge tone={p.outcome === "won" ? "good" : "critical"}>
+              {p.profit !== null ? units(p.profit) : p.outcome === "won" ? "Won" : "Lost"}
+            </Badge>
           ) : p.outcome === "void" ? (
             <Badge>Void</Badge>
           ) : (
-            <Badge tone="accent">{p.againstSpinEdge ? `Upset call · ${POINTS_UPSET} pts` : `${POINTS_CORRECT} pts`}</Badge>
+            <Badge tone={ev !== null && ev > 0 ? "good" : "accent"}>{ev !== null && ev > 0 ? "Value bet" : "Open"}</Badge>
           )}
           {p.match?.state === "finished" && p.match.sets_a !== null && (
             <p className="tabular mt-1 text-xs text-text-3">
@@ -315,8 +318,8 @@ function SettingsSection({
         <Switch
           checked={showBeforePick}
           onChange={onShowBeforePick}
-          label="Show SpinEdge's prediction before I pick"
-          description="Off by default, so SpinEdge doesn't sway your call."
+          label="Show SpinEdge's numbers before I track a bet"
+          description="Turn this off to test your own judgement first: SpinEdge's chances stay hidden until you pick a side."
         />
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
           <div>
@@ -337,7 +340,7 @@ function SettingsSection({
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
           <div>
             <p className="text-sm font-medium text-text">Start over</p>
-            <p className="text-sm text-text-2">Delete all your picks and followed players on this device.</p>
+            <p className="text-sm text-text-2">Delete all your tracked bets and followed players on this device.</p>
           </div>
           {confirming ? (
             <div className="flex gap-2">
@@ -350,7 +353,7 @@ function SettingsSection({
                 onClick={() => {
                   onReset();
                   setConfirming(false);
-                  toast.show({ title: "Your picks and follows were deleted" });
+                  toast.show({ title: "Your tracked bets and follows were deleted" });
                 }}
               >
                 Yes, delete

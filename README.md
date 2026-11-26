@@ -1,12 +1,14 @@
 # SpinEdge
 
-Table tennis for fans. Follow players, pick match winners, and see how your
-calls compare with SpinEdge's predictions, which come from a rating model
-trained on past results. The app has no betting features and shows no odds;
-odds are only used behind the scenes as one of the model's inputs.
+Table tennis betting analytics. SpinEdge puts a calibrated win probability next
+to the bookmakers' odds for every match, flags prices that look too generous
+(value), explains each match with an AI analysis that reads the odds, both
+players' recent matches and the web, and keeps a public track record of every
+flagged bet so bettors can judge whether to trust it.
 
-**Goal:** give fans a reason to come back every day (pick, follow, score)
-and win their trust with honest, calibrated predictions they can check.
+**Goal:** help bettors make informed decisions, and prove with a live
+forward test (not promises) whether SpinEdge's value flags actually beat the
+market.
 
 ## Status
 
@@ -17,7 +19,7 @@ and win their trust with honest, calibrated predictions they can check.
 | 3 | LightGBM + calibration, walk-forward backtest, betting simulation | ✅ done (reports: [real data](backend/reports/setka_2022/backtest.md), [synthetic](backend/reports/synthetic/backtest.md)) |
 | 3.5 | LLM analyst layer (Gemini or Claude): structured, cached, logged analyses + adjustment toggle | ✅ built; first live run pending |
 | 4 | FastAPI endpoints and Next.js dashboard (incl. "Analyst view" panel) | ✅ first version (Docker setup still to update) |
-| Fan app | Picks game, follows, rankings, scorecard, accuracy page, odds-free AI previews ([journey](frontend/README.md#the-fans-journey)) | ✅ built |
+| Bettor app | Value flags, odds and line movement, tracked bets (units/ROI), track record with betting results, AI analysis with recent matches and web research ([journey](frontend/README.md#the-bettors-journey)) | ✅ built |
 | Live | Real fixtures, odds and results from the OddsPapi free plan, with a forward-test track record | ✅ built; needs a free key ([how](backend/README.md#live-data-oddspapi-free-plan)) |
 
 ## Repository layout

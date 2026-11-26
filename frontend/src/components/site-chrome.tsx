@@ -12,8 +12,8 @@ const NAV = [
   { href: "/", label: "Home", icon: Home },
   { href: "/matches", label: "Matches", icon: CalendarDays },
   { href: "/players", label: "Players", icon: Users },
-  { href: "/me", label: "My picks", icon: Trophy },
-  { href: "/accuracy", label: "Accuracy", icon: Target },
+  { href: "/me", label: "My bets", icon: Trophy },
+  { href: "/accuracy", label: "Record", icon: Target },
 ];
 
 function isActive(href: string, path: string | null) {
@@ -59,7 +59,7 @@ function PendingBadge({ className }: { className?: string }) {
   return (
     <span
       className={cn("tabular rounded-full bg-accent px-1.5 text-[10px] font-semibold leading-4 text-accent-fg", className)}
-      aria-label={`${card.pending} picks waiting for a result`}
+      aria-label={`${card.pending} tracked bets waiting for a result`}
     >
       {card.pending}
     </span>
@@ -205,17 +205,23 @@ export function SiteFooter() {
       <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 text-sm sm:grid-cols-[1fr_auto]">
         <div className="space-y-2 text-text-3">
           <p>
-            <strong className="font-medium text-text-2">Probabilities, not certainties.</strong> SpinEdge estimates who is
-            likely to win; upsets happen. Match previews are AI-generated and can be wrong.
+            <strong className="font-medium text-text-2">Probabilities, not certainties.</strong> SpinEdge estimates chances
+            and flags prices that look too generous. Any single bet can lose, and value only shows over many bets. AI analyses
+            can be wrong. Nothing here is financial or betting advice.
           </p>
-          <p>Your picks and followed players are saved on this device only. No account needed.</p>
+          <p>
+            <strong className="font-medium text-text-2">Gamble responsibly. 18+.</strong> Only stake what you can afford to
+            lose, set limits, and never chase losses. If gambling stops being fun, get free, confidential help: BeGambleAware
+            (UK), 1-800-GAMBLER (US), or a support service in your country.
+          </p>
+          <p>Tracked bets and followed players are saved on this device only. No account needed.</p>
         </div>
         <nav aria-label="Footer" className="flex gap-4 text-text-2 sm:flex-col sm:gap-1.5 sm:text-right">
           <Link href="/about" className="hover:text-text">
             How it works
           </Link>
           <Link href="/accuracy" className="hover:text-text">
-            Accuracy
+            Track record
           </Link>
           <Link href="/me#settings" className="hover:text-text">
             Settings

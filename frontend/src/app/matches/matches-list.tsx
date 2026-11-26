@@ -12,7 +12,7 @@ import { dayLabel } from "@/lib/format";
 import { useFanState } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
-type View = "upcoming" | "pending" | "completed";
+type View = "value" | "upcoming" | "pending" | "completed";
 const PAGE = 24;
 
 function groupByDay(items: MatchSummary[], now: string) {
@@ -28,7 +28,8 @@ function groupByDay(items: MatchSummary[], now: string) {
 
 export function MatchesList() {
   const params = useSearchParams();
-  const initial: View = params.get("view") === "results" ? "completed" : params.get("view") === "pending" ? "pending" : "upcoming";
+  const v = params.get("view");
+  const initial: View = v === "results" ? "completed" : v === "pending" ? "pending" : v === "value" ? "value" : "upcoming";
   const [view, setView] = useState<View>(initial);
   const [search, setSearch] = useState("");
   const [competition, setCompetition] = useState("");
@@ -38,7 +39,8 @@ export function MatchesList() {
 
   const followIds = fan.following.map((p) => p.id);
   const filters: MatchFilters = {
-    status: view,
+    status: view === "value" ? "upcoming" : view,
+    value_only: view === "value" || undefined,
     search: deferredSearch || undefined,
     competition: competition || undefined,
     player_ids: followingOnly ? followIds : undefined,
@@ -64,6 +66,7 @@ export function MatchesList() {
   const first = list.data?.pages[0];
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   const tabs: { value: View; label: string; count?: number }[] = [
+    { value: "value", label: "Value" },
     { value: "upcoming", label: "Upcoming" },
     ...((pendingCount.data?.total ?? 0) > 0 || view === "pending"
       ? [{ value: "pending" as View, label: "Result pending", count: pendingCount.data?.total }]
@@ -76,8 +79,10 @@ export function MatchesList() {
       <PageHeader
         title="Matches"
         description={
-          view === "upcoming"
-            ? "Pick who wins before the first serve. SpinEdge's call is revealed once you pick."
+          view === "value"
+            ? "Upcoming matches where SpinEdge rates a player 3+ points above the market and the best price has a positive expected return. Best first."
+            : view === "upcoming"
+            ? "Every upcoming match with the best prices, SpinEdge's chance and the market's. Track a side to log it."
             : view === "pending"
               ? "These matches have started. Results arrive as soon as they're in."
               : "Final scores, and whether SpinEdge and you called them."
@@ -170,14 +175,16 @@ export function MatchesList() {
           <EmptyState title={search || competition || followingOnly ? "No matches match your filters" : "Nothing here yet"}>
             {search || competition || followingOnly
               ? "Try another name, or clear the filters."
-              : view === "upcoming"
+              : view === "value"
+                ? "No value spots right now: current prices are close to SpinEdge's chances. Most prices are fair; that's normal."
+                : view === "upcoming"
                 ? "No upcoming matches right now. New fixtures appear as they're scheduled."
                 : "No matches in this list yet."}
           </EmptyState>
         </Card>
       ) : (
         <div className={cn("space-y-8", list.isPlaceholderData && "opacity-60 transition-opacity")}>
-          {groupByDay(items, now).map((g) => (
+          {(view === "value" ? [{ label: "Best expected return first", items }] : groupByDay(items, now)).map((g) => (
             <section key={g.label + g.items[0].id} aria-label={g.label}>
               <h2 className="mb-3 text-sm font-semibold text-text-2">
                 {g.label} <span className="font-normal text-text-3">· {g.items.length}</span>

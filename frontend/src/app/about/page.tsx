@@ -1,4 +1,4 @@
-import { ArrowRight, BarChart3, Brain, Eye, ShieldCheck, Sparkles, Star, Target, Trophy } from "lucide-react";
+import { AlertTriangle, ArrowRight, BarChart3, Brain, Globe, Percent, Scale, ShieldCheck, TrendingUp } from "lucide-react";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
@@ -11,7 +11,7 @@ function Section({ icon, title, children }: { icon: ReactNode; title: string; ch
     <Card className="p-5 sm:p-6">
       <div className="flex items-start gap-4">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/12 text-accent">{icon}</span>
-        <div className="min-w-0 space-y-2 text-sm leading-relaxed text-text-2">
+        <div className="min-w-0 flex-1 space-y-2 text-sm leading-relaxed text-text-2">
           <h2 className="text-base font-semibold text-text">{title}</h2>
           {children}
         </div>
@@ -20,94 +20,128 @@ function Section({ icon, title, children }: { icon: ReactNode; title: string; ch
   );
 }
 
+function Example({ rows, result, tone }: { rows: [string, string][]; result: string; tone: "good" | "bad" }) {
+  return (
+    <div className="rounded-xl bg-surface-2 p-3">
+      <dl className="tabular space-y-1">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3">
+            <dt>{k}</dt>
+            <dd className="text-text">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={`mt-2 border-t border-border pt-2 font-medium ${tone === "good" ? "text-good-text" : "text-critical"}`}>{result}</p>
+    </div>
+  );
+}
+
 export default function AboutPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
         title="How SpinEdge works"
-        description="What the numbers mean, where they come from, and how your picks are scored."
+        description="Why picking winners isn't enough, what a value bet is, and how SpinEdge earns (or loses) your trust."
       />
 
-      <Section icon={<Target className="h-5 w-5" aria-hidden />} title="The game">
+      <Section icon={<Percent className="h-5 w-5" aria-hidden />} title="1. Odds are a probability in disguise">
         <p>
-          Pick who you think will win upcoming matches. Picks lock when a match starts. SpinEdge&apos;s own prediction is
-          hidden until you pick, so it doesn&apos;t sway you. You can turn that off in your settings.
-        </p>
-        <ul className="space-y-1.5">
-          <li className="flex gap-2">
-            <Trophy className="mt-0.5 h-4 w-4 shrink-0 text-good" aria-hidden />
-            <span>
-              <strong className="font-medium text-text">10 points</strong> for every correct pick.
-            </span>
-          </li>
-          <li className="flex gap-2">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-ai" aria-hidden />
-            <span>
-              <strong className="font-medium text-text">20 points</strong> when you&apos;re right and SpinEdge wasn&apos;t: you
-              backed the player it rated as the underdog.
-            </span>
-          </li>
-          <li className="flex gap-2">
-            <Star className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-            <span>Cancelled matches don&apos;t count. Your picks, points and followed players stay on this device.</span>
-          </li>
-        </ul>
-      </Section>
-
-      <Section icon={<BarChart3 className="h-5 w-5" aria-hidden />} title="Ratings">
-        <p>
-          Every player has a rating, starting at 1,500. Beating someone moves your rating up and losing moves it down. Beating
-          a much stronger player is worth more than beating a weaker one. Players with five or more results get a ranking
-          position.
+          Decimal odds tell you the bookmaker&apos;s view of the chance: <strong className="text-text">implied chance = 1 ÷ odds</strong>.
+          Odds of 2.00 mean 50%; 1.40 means 71%; 3.00 means 33%.
         </p>
       </Section>
 
-      <Section icon={<Brain className="h-5 w-5" aria-hidden />} title="SpinEdge's prediction">
+      <Section icon={<Scale className="h-5 w-5" aria-hidden />} title="2. The bookmaker's margin">
         <p>
-          For each match, SpinEdge combines what was known before the first serve: both players&apos; ratings, recent form over
-          their last 5, 10 and 20 matches, the share of sets they won, how many matches they&apos;ve already played that day,
-          how long they&apos;ve rested, and their head-to-head record.
-        </p>
-        <p>
-          A machine-learning model turns that into a probability, like &ldquo;62% for player A&rdquo;. A 62% favourite is
-          expected to lose about 4 times in 10, so upsets aren&apos;t failures: they&apos;re part of what a probability means.
-        </p>
-        <p>
-          When the model hasn&apos;t seen enough results yet, for example with a new league, SpinEdge shows a{" "}
-          <strong className="font-medium text-text">rating estimate</strong> instead, and labels it as such.
+          A real price from Czech Liga Pro: 1.75 vs 2.09. That&apos;s 57.1% + 47.8% = 104.9%. The extra 4.9% is the margin: both
+          players are priced slightly worse than their real chances, so the bookmaker profits whoever wins. SpinEdge removes the
+          margin before comparing, so &ldquo;market&rdquo; chances always add up to 100%.
         </p>
       </Section>
 
-      <Section icon={<ShieldCheck className="h-5 w-5" aria-hidden />} title="Honest accuracy">
+      <Section icon={<AlertTriangle className="h-5 w-5" aria-hidden />} title="3. Why backing favourites loses money">
+        <p>A favourite who really wins 70% of the time, offered at 1.40 (implying 71%). Bet 10 on each of 100 such matches:</p>
+        <Example
+          rows={[
+            ["70 wins × 4 profit", "+280"],
+            ["30 losses × 10", "−300"],
+          ]}
+          result="−20, despite winning 70% of bets"
+          tone="bad"
+        />
+        <p>Winning often isn&apos;t the goal. Being paid more than the risk deserves is.</p>
+      </Section>
+
+      <Section icon={<TrendingUp className="h-5 w-5" aria-hidden />} title="4. Value: when the price is wrong">
         <p>
-          SpinEdge is only graded on predictions it made <em>before</em> a match, with a model trained on earlier results
-          only. Automated tests check that no future information can leak into a prediction. The accuracy page shows how often
-          the favourite won and whether a stated 70% really comes true about 70% of the time.
+          A bet has value when the <strong className="text-text">real chance × the odds is above 1</strong>. If a player really wins
+          60% and is offered at 2.00 (implying 50%), 0.60 × 2.00 = 1.20: an expected return of +20% over many such bets.
+        </p>
+        <Example
+          rows={[
+            ["60 wins × 10 profit", "+600"],
+            ["40 losses × 10", "−400"],
+          ]}
+          result="+200, while losing 40% of bets"
+          tone="good"
+        />
+        <p>
+          SpinEdge flags a <strong className="text-text">value spot</strong> when it rates a player at least 3 points above the
+          market (margin removed) and the best available price still has a positive expected return.
         </p>
       </Section>
 
-      <Section icon={<Sparkles className="h-5 w-5" aria-hidden />} title="AI match previews">
+      <Section icon={<Brain className="h-5 w-5" aria-hidden />} title="5. Where SpinEdge's chances come from">
         <p>
-          On any match page you can ask for a short preview written by an AI model (Google Gemini). It may use only SpinEdge&apos;s
-          numbers for that match: no invented news, injuries or rumours. Previews are labelled as AI-generated, can be wrong,
-          and never change SpinEdge&apos;s prediction.
+          A machine-learning model combines everything known before the first serve: both players&apos; ratings, recent form over
+          5, 10 and 20 matches, sets won, matches already played that day, rest, head-to-head and the opening odds. Its outputs are
+          calibrated, so a stated 60% should win about 60% of the time.
+        </p>
+        <p>
+          When the model hasn&apos;t seen enough results yet (for example with a new league), SpinEdge shows a{" "}
+          <strong className="text-text">rating estimate</strong> instead, labels it, and doesn&apos;t flag value on it.
         </p>
       </Section>
 
-      <Section icon={<Eye className="h-5 w-5" aria-hidden />} title="Data and privacy">
+      <Section icon={<Globe className="h-5 w-5" aria-hidden />} title="6. AI analysis and web research">
         <p>
-          Match data comes from licensed sources or openly published datasets; SpinEdge doesn&apos;t scrape websites. Demo data
-          is simulated and labelled &ldquo;Demo data&rdquo; in the header.
+          For any match you can run an AI analysis (Google Gemini). It reads the odds and line movement, both players&apos; last 10
+          matches and their meetings, and for upcoming live matches it first searches the web for news (injuries, withdrawals,
+          schedule changes) and cites its sources.
         </p>
         <p>
-          There are no accounts. Your picks and follows are stored in your browser. The only thing sent to the server is an
-          anonymous count of picks per match, so results for picked matches are fetched first.
+          It must not invent anything, it&apos;s labelled AI-generated, and it never changes SpinEdge&apos;s number. Web coverage of
+          these leagues is thin, and betting-tip sites are ignored. Treat web findings as leads to check, not facts.
+        </p>
+      </Section>
+
+      <Section icon={<ShieldCheck className="h-5 w-5" aria-hidden />} title="7. Proof, not promises">
+        <p>
+          Every live prediction is logged before its match and frozen at the start. The track record then shows how often the
+          favourite won, whether the percentages come true, and what happened to every flagged bet: profit, ROI with its
+          uncertainty range, and whether SpinEdge beat the closing price. Beating the closing price consistently is the most
+          reliable early sign of a real edge.
+        </p>
+        <p>
+          If the record shows SpinEdge isn&apos;t beating the market, the honest conclusion is that its value flags aren&apos;t worth
+          following, and the record will say so.
+        </p>
+      </Section>
+
+      <Section icon={<BarChart3 className="h-5 w-5" aria-hidden />} title="8. Data, privacy and risk">
+        <p>
+          Match data and odds come from licensed APIs or openly published datasets; SpinEdge doesn&apos;t scrape websites. Demo data
+          is simulated and labelled. Tracked bets and follows are stored in your browser; there are no accounts.
+        </p>
+        <p>
+          Table tennis leagues with many daily matches have a history of integrity problems. Sharp, unexplained line moves are
+          flagged: be extra careful with those matches. Gamble responsibly, only with money you can afford to lose. 18+.
         </p>
       </Section>
 
       <div className="flex justify-center pt-2">
-        <LinkButton href="/matches" size="lg">
-          Start picking <ArrowRight className="h-4 w-4" aria-hidden />
+        <LinkButton href="/matches?view=value" size="lg">
+          See today&apos;s value spots <ArrowRight className="h-4 w-4" aria-hidden />
         </LinkButton>
       </div>
     </div>

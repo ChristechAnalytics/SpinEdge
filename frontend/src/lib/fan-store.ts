@@ -19,6 +19,10 @@ export type Pick = {
   /** SpinEdge's probability for player A when the pick was made. */
   probA: number | null;
   source: "model" | "rating" | null;
+  /** Best price for the picked player when the bet was tracked (null = no odds). */
+  odds?: number | null;
+  /** Margin-free market probability for player A when tracked. */
+  marketA?: number | null;
   playerA: string;
   playerB: string;
   startTime: string;
@@ -28,7 +32,7 @@ export type Pick = {
 export type FollowedPlayer = { id: number; name: string; since: string };
 
 export type Prefs = {
-  /** Show SpinEdge's prediction before you pick (off = reveal after picking). */
+  /** Show SpinEdge's prediction before you pick (on by default; off hides it until you pick). */
   showBeforePick: boolean;
   /** The welcome guide was dismissed. */
   welcomeDismissed: boolean;
@@ -40,7 +44,7 @@ type FanData = { version: 1; datasets: Record<string, DatasetData>; prefs: Prefs
 
 const KEY = "spinedge.fan.v1";
 const EMPTY_DATASET: DatasetData = { picks: {}, following: {} };
-const DEFAULT_PREFS: Prefs = { showBeforePick: false, welcomeDismissed: false };
+const DEFAULT_PREFS: Prefs = { showBeforePick: true, welcomeDismissed: false };
 const EMPTY: FanData = { version: 1, datasets: {}, prefs: DEFAULT_PREFS };
 
 let cache: FanData | null = null;

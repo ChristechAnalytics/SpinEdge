@@ -6,8 +6,8 @@ import { useCallback, useMemo } from "react";
 import { useToast } from "@/components/toast";
 import { api, type MatchSummary } from "@/lib/api";
 import { useFan, type Side } from "@/lib/fan-store";
-import { displayName, pct } from "@/lib/format";
-import { scorecard, scorePick, type ScoredPick } from "@/lib/scoring";
+import { displayName, odds, pct, signedPct } from "@/lib/format";
+import { expectedReturn, scorecard, scorePick, type ScoredPick } from "@/lib/scoring";
 
 /** Dataset info: id (namespaces the fan's data), clock and whether the model has predictions. */
 export function useHealth() {
@@ -61,11 +61,14 @@ export function usePickAction() {
     (m: MatchSummary, side: Side) => {
       if (!fan.ready || m.state !== "upcoming") return;
       const previous = fan.pickFor(m.id);
+      const price = side === "A" ? m.odds_a : m.odds_b;
       fan.makePick({
         matchId: m.id,
         side,
         probA: m.prob_a,
         source: m.prob_source,
+        odds: price,
+        marketA: m.market_prob_a,
         playerA: m.player_a.name,
         playerB: m.player_b.name,
         startTime: m.start_time,
@@ -76,16 +79,18 @@ export function usePickAction() {
 
       const name = displayName(side === "A" ? m.player_a.name : m.player_b.name);
       const p = m.prob_a === null ? null : side === "A" ? m.prob_a : 1 - m.prob_a;
+      const ev = m.prob_source === "model" ? expectedReturn(m.prob_a, side, price) : null;
+      const at = price ? ` at ${odds(price)}` : " (no price available)";
       const verdict =
         p === null
-          ? "SpinEdge has no prediction for this one yet."
-          : Math.abs(p - 0.5) < 0.005
-            ? "SpinEdge sees this one as a coin flip."
-            : p >= 0.5
-            ? `SpinEdge agrees: ${pct(p)} for ${name}.`
-            : `Bold call! SpinEdge gives ${name} ${pct(p)}. Get it right for double points.`;
+          ? "SpinEdge has no prediction for this match yet."
+          : ev === null
+            ? `SpinEdge gives ${name} ${pct(p)}. No value check: ${m.prob_source === "rating" ? "this is a rating estimate, not the model" : "no odds for this match"}.`
+            : ev > 0
+              ? `SpinEdge gives ${name} ${pct(p)}; the price implies ${pct(1 / (price as number))}. Expected return ${signedPct(ev)} per unit.`
+              : `Careful: SpinEdge gives ${name} ${pct(p)}, but the price implies ${pct(1 / (price as number))}. Expected return ${signedPct(ev)}.`;
       toast.show({
-        title: previous ? `Pick changed to ${name}` : `You picked ${name}`,
+        title: previous ? `Changed to ${name}${at}` : `Tracking ${name}${at}`,
         body: verdict,
         action: previous ? undefined : { label: "Undo", onClick: () => fan.removePick(m.id) },
       });

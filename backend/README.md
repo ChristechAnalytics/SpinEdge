@@ -348,6 +348,30 @@ other provider's results.
 The "Analyst view" panel on the match page arrives with the frontend in
 Phase 4. It will be labelled as AI-generated.
 
+### Bettor analysis with web research (prompt `analyst/v3`, the default)
+
+v3 adds two inputs to the analysis:
+
+- **Match history:** each player's last 10 completed matches before the start
+  (opponent, opponent's rating at the time, result, sets) and every earlier
+  meeting. Built by `analyst.context.match_history`, with the same "before the
+  match" cut-off as the features.
+- **Web research:** for **upcoming live matches only**, a first call to Gemini
+  with **Google Search grounding** looks for injuries, withdrawals, schedule
+  changes and results not in our data, and returns the cited sources
+  (`analyst/research.py`, instructions in `prompts/analyst/v3/research.md`).
+  It's stored in `match_research` (findings, sources, queries), logged, and
+  passed to the analysis as untrusted context. It never runs for matches that
+  have started (so it can't contain the result) or for historical/demo data.
+  Turn it off with `SPINEDGE_ANALYST_WEB_RESEARCH=false`. Claude doesn't
+  support it yet.
+
+The API also returns **value flags** on every match: the best price per player
+across bookmakers, and `value_side` / `value_ev` when the model (not a rating
+estimate) rates a player 3+ points above the margin-free market *and* the best
+price has a positive expected return (`GET /matches?value_only=true` sorts them
+by expected return).
+
 ## Live data (OddsPapi free plan)
 
 Real upcoming matches, odds and results from the

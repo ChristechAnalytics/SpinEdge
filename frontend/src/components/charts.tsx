@@ -21,6 +21,7 @@ import {
   ZAxis,
 } from "recharts";
 
+import type { OddsPoint } from "@/lib/api";
 import { asDate, dateOnly, dateTime, pct } from "@/lib/format";
 
 const AXIS = { stroke: "var(--text-3)", fontSize: 11, tickLine: false, axisLine: false } as const;
@@ -89,7 +90,112 @@ export function RatingChart({ history }: { history: { time: string; elo: number 
   );
 }
 
-const MODEL_COLORS: Record<string, string> = { lgbm: "var(--series-1)", elo: "var(--series-3)" };
+const MODEL_COLORS: Record<string, string> = {
+  lgbm: "var(--series-1)",
+  market_close: "var(--series-2)",
+  elo: "var(--series-3)",
+  market_open: "var(--series-4)",
+};
+const BOOKMAKER_COLORS = ["var(--series-2)", "var(--series-5)", "var(--series-6)", "var(--series-4)", "var(--series-3)"];
+
+/** Each bookmaker's margin-free chance for player A over time, with SpinEdge as a reference line. */
+export function OddsChart({ odds, modelProb, start }: { odds: OddsPoint[]; modelProb: number | null; start: string }) {
+  const books = [...new Set(odds.map((o) => o.bookmaker))].slice(0, 5);
+  const shown = odds.filter((o) => books.includes(o.bookmaker));
+  const times = [...new Set(shown.map((o) => asDate(o.captured_at).getTime()))].sort((a, b) => a - b);
+  const rows = times.map((t) => {
+    const row: Record<string, number> = { t };
+    for (const o of shown) if (asDate(o.captured_at).getTime() === t) row[o.bookmaker] = o.fair_prob_a;
+    return row;
+  });
+  const values = shown.map((o) => o.fair_prob_a).concat(modelProb ?? []);
+  const lo = Math.max(0, Math.floor((Math.min(...values) - 0.05) * 20) / 20);
+  const hi = Math.min(1, Math.ceil((Math.max(...values) + 0.05) * 20) / 20);
+  const startMs = asDate(start).getTime();
+  const hoursBefore = (t: number) => {
+    const h = (startMs - t) / 3_600_000;
+    return h >= 24 ? `${Math.round(h / 24)}d before` : `${Math.max(0, Math.round(h))}h before`;
+  };
+
+  return (
+    <div className="h-64 w-full">
+      <ResponsiveContainer>
+        <LineChart data={rows} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+          {GRID}
+          <XAxis dataKey="t" type="number" domain={["dataMin", startMs]} scale="time" tickFormatter={hoursBefore} minTickGap={40} {...AXIS} />
+          <YAxis domain={[lo, hi]} tickFormatter={(v: number) => pct(v)} width={44} {...AXIS} />
+          <Tooltip
+            content={({ active, payload, label }) =>
+              active && payload?.length ? (
+                <TooltipBox
+                  title={dateTime(new Date(Number(label)).toISOString())}
+                  rows={payload.map((p) => ({ color: String(p.color), label: String(p.name), value: pct(Number(p.value), 1) }))}
+                />
+              ) : null
+            }
+          />
+          {modelProb !== null && (
+            <ReferenceLine
+              y={modelProb}
+              stroke="var(--series-1)"
+              strokeWidth={2}
+              strokeDasharray="6 4"
+              label={{ value: `SpinEdge ${pct(modelProb)}`, position: "insideTopLeft", fill: "var(--text-2)", fontSize: 11 }}
+            />
+          )}
+          {books.map((b, i) => (
+            <Line
+              key={b}
+              dataKey={b}
+              name={b}
+              type="stepAfter"
+              stroke={BOOKMAKER_COLORS[i % BOOKMAKER_COLORS.length]}
+              strokeWidth={2}
+              dot={{ r: 4, strokeWidth: 2, stroke: "var(--surface)" }}
+              activeDot={{ r: 6 }}
+              connectNulls
+              isAnimationActive={false}
+            />
+          ))}
+          <Legend formatter={legendText} iconType="plainline" />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** Cumulative profit of flat 1-unit value bets over time. */
+export function RoiChart({ points }: { points: { time: string; cumulative_profit: number; bets: number }[] }) {
+  const rows = points.map((p) => ({ t: asDate(p.time).getTime(), profit: Number(p.cumulative_profit.toFixed(2)), bets: p.bets }));
+  return (
+    <div className="h-64 w-full">
+      <ResponsiveContainer>
+        <LineChart data={rows} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+          {GRID}
+          <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={(t: number) => dateOnly(new Date(t).toISOString())} minTickGap={40} {...AXIS} />
+          <YAxis width={44} {...AXIS} />
+          <ReferenceLine y={0} stroke="var(--text-3)" />
+          <Tooltip
+            content={({ active, payload }) => {
+              if (!active || !payload?.length) return null;
+              const d = payload[0].payload as { t: number; profit: number; bets: number };
+              return (
+                <TooltipBox
+                  title={dateOnly(new Date(d.t).toISOString())}
+                  rows={[
+                    { color: "var(--series-1)", label: "Profit (units)", value: d.profit.toFixed(1) },
+                    { color: "var(--series-1)", label: "Bets so far", value: d.bets.toLocaleString() },
+                  ]}
+                />
+              );
+            }}
+          />
+          <Line dataKey="profit" name="Cumulative profit" type="monotone" stroke="var(--series-1)" strokeWidth={2} dot={false} activeDot={{ r: 5 }} isAnimationActive={false} />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
 
 /** Reliability diagram: predicted vs actual win rate, one series per source. */
 export function CalibrationChart({

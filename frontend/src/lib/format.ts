@@ -76,3 +76,29 @@ export function shortName(name: string): string {
   if (full.length < 2) return full[0] ?? name;
   return `${full[0][0]}. ${full.slice(1).join(" ")}`;
 }
+
+/** Decimal odds: 2.1 -> "2.10". */
+export function odds(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  return v.toFixed(2);
+}
+
+/** Probability points, signed: 0.042 -> "+4.2 pts". */
+export function pts(p: number | null | undefined, digits = 1): string {
+  if (p === null || p === undefined || Number.isNaN(p)) return "–";
+  const v = p * 100;
+  return `${v > 0 ? "+" : ""}${v.toFixed(digits)} pts`;
+}
+
+/** Signed percentage: 0.081 -> "+8.1%". */
+export function signedPct(p: number | null | undefined, digits = 1): string {
+  if (p === null || p === undefined || Number.isNaN(p)) return "–";
+  const v = p * 100;
+  return `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
+}
+
+/** Profit in units: 1.25 -> "+1.25u". */
+export function units(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  return `${v > 0 ? "+" : ""}${v.toFixed(2)}u`;
+}

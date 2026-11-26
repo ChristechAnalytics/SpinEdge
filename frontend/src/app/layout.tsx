@@ -11,7 +11,7 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 
 export const metadata: Metadata = {
   title: { default: "SpinEdge", template: "%s · SpinEdge" },
-  description: "Follow table tennis players, pick match winners and see how your calls compare with SpinEdge's predictions.",
+  description: "Table tennis betting analytics: calibrated win probabilities against bookmaker odds, value flags, AI analysis with web research, and a public track record.",
 };
 
 // Dark mode first: default to dark, then apply a saved choice before the first paint.

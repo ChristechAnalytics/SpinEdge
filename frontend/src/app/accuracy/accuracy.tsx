@@ -4,13 +4,18 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, X } from "lucide-react";
 import Link from "next/link";
 
-import { CalibrationChart } from "@/components/charts";
-import { Card, CardBody, CardHeader, EmptyState, ErrorState, PageHeader, Skeleton, Stat } from "@/components/ui";
-import { api } from "@/lib/api";
-import { dateTime, displayName, num, pct } from "@/lib/format";
+import { CalibrationChart, RoiChart } from "@/components/charts";
+import { Badge, Card, CardBody, CardHeader, EmptyState, ErrorState, PageHeader, Skeleton, Stat } from "@/components/ui";
+import { api, type TrackRecord } from "@/lib/api";
+import { dateTime, displayName, num, pct, signedPct } from "@/lib/format";
 import { useHealth } from "@/lib/hooks";
 
-const LABELS: Record<string, string> = { lgbm: "SpinEdge", elo: "Ratings only" };
+const LABELS: Record<string, string> = {
+  lgbm: "SpinEdge",
+  elo: "Ratings only",
+  market_open: "Market at opening",
+  market_close: "Market at closing",
+};
 
 export function AccuracyView() {
   const { data, error, isPending, refetch } = useQuery({ queryKey: ["track-record"], queryFn: () => api.trackRecord(100) });
@@ -43,8 +48,15 @@ export function AccuracyView() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="How accurate is SpinEdge?"
-        description="Every prediction here was made before the match started, by a model that had only seen earlier results. Then we checked what actually happened."
+        title="Track record"
+        description="Every prediction and every flagged bet here was made before the match, by a model that had only seen earlier results. Then we checked what happened."
+        action={
+          data.dataset.toLowerCase().includes("synthetic") ? (
+            <Badge tone="warning">Demo data: not evidence about real markets</Badge>
+          ) : health.data?.live ? (
+            <Badge tone="good">Live forward test</Badge>
+          ) : undefined
+        }
       />
 
       {data.matches === 0 || !model ? (
@@ -71,6 +83,31 @@ export function AccuracyView() {
               hint="average gap between predicted and actual"
             />
           </div>
+
+          <BettingRecord data={data} />
+
+          <Card>
+            <CardHeader
+              title="SpinEdge vs the market"
+              description="Log loss scores every probability (lower is better); it's the fairest single measure. Beating the closing market is the hardest test there is."
+            />
+            <CardBody className="pt-2">
+              <ul className="divide-y divide-border">
+                {data.metrics.map((m) => (
+                  <li key={m.name} className="grid grid-cols-[1fr_auto_auto] items-center gap-4 py-2.5 text-sm">
+                    <span className={m.name === "lgbm" ? "font-medium text-text" : "text-text-2"}>{LABELS[m.name] ?? m.label}</span>
+                    <span className="tabular text-text-2" title="Log loss (lower is better)">
+                      {m.log_loss.toFixed(4)}
+                    </span>
+                    <span className="tabular w-16 text-right text-text-3" title="Favourite won">
+                      {pct(m.accuracy)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-text-3">Columns: log loss, how often the favourite won.</p>
+            </CardBody>
+          </Card>
 
           {data.confidence_bands.length > 0 && (
             <Card>
@@ -156,5 +193,44 @@ export function AccuracyView() {
         </>
       )}
     </div>
+  );
+}
+
+function BettingRecord({ data }: { data: TrackRecord }) {
+  const b = data.betting;
+  if (!b) {
+    return (
+      <Card>
+        <CardHeader title="Flagged bets" />
+        <CardBody>
+          <EmptyState title="No betting record yet">
+            The betting record needs bookmaker prices on graded matches. It fills in as live results arrive.
+          </EmptyState>
+        </CardBody>
+      </Card>
+    );
+  }
+  const up = b.roi !== null && b.roi > 0;
+  return (
+    <Card>
+      <CardHeader
+        title="Flagged bets"
+        description={`What happened when SpinEdge flagged value (an edge of ${pct(b.edge_threshold)}+ points) and staked 1 unit at the opening price.`}
+        action={<Badge tone={up ? "good" : "warning"}>{up ? "Profitable so far" : "Not profitable so far"}</Badge>}
+      />
+      <CardBody className="space-y-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Stat label="Bets" value={num(b.bets)} />
+          <Stat label="ROI" value={signedPct(b.roi)} hint={`95% range ${signedPct(b.roi_ci_low)} to ${signedPct(b.roi_ci_high)}`} />
+          <Stat label="Beat the closing price" value={signedPct(b.clv)} hint="average price advantage" />
+          <Stat label="Worst run" value={`-${num(b.max_drawdown, 1)}u`} hint="largest drop from a peak" />
+        </div>
+        {data.roi.length > 1 && <RoiChart points={data.roi} />}
+        <p className="text-xs text-text-3">
+          If the 95% range includes zero, the result could still be luck. Beating the closing price consistently is the best
+          early sign of a real edge. Past results don&apos;t guarantee future returns.
+        </p>
+      </CardBody>
+    </Card>
   );
 }

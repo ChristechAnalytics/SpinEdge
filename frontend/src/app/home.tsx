@@ -1,16 +1,16 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Flame, Sparkles, Star, Target, Trophy, Users, X } from "lucide-react";
+import { ArrowRight, BarChart3, Flame, Scale, Search, Star, TrendingUp, Users, X } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { FollowButton } from "@/components/follow-button";
 import { MatchCard, MatchCardSkeleton } from "@/components/match-card";
 import { Avatar, Card, EmptyState, ErrorState, LinkButton, SectionTitle, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
-import { displayName, num, pct } from "@/lib/format";
-import { useFanState, useScoredPicks } from "@/lib/hooks";
-import { POINTS_CORRECT, POINTS_UPSET } from "@/lib/scoring";
+import { displayName, num, pct, signedPct, units } from "@/lib/format";
+import { useFanState, useHealth, useScoredPicks } from "@/lib/hooks";
 
 export function HomeView() {
   const { fan, now } = useFanState();
@@ -25,30 +25,36 @@ export function HomeView() {
       ) : (
         <Scoreboard />
       )}
+      <ValueSpots now={now} />
       <YourPlayers now={now} />
       <UpNext now={now} />
       <LatestResults now={now} />
-      <AccuracyTeaser />
+      <RecordTeaser />
     </div>
   );
 }
 
 function Welcome({ onDismiss }: { onDismiss: () => void }) {
   const steps = [
-    { icon: Star, title: "Follow players", body: "Star the players you care about. Their matches come first." },
-    { icon: Target, title: "Pick winners", body: "Call who wins each match before it starts." },
     {
-      icon: Trophy,
-      title: "Beat SpinEdge",
-      body: `Earn ${POINTS_CORRECT} points per correct pick, ${POINTS_UPSET} when you're right and SpinEdge wasn't.`,
+      icon: Scale,
+      title: "Compare chance with price",
+      body: "SpinEdge estimates each player's real chance. When it's higher than the odds imply, the bet has value.",
+    },
+    {
+      icon: Search,
+      title: "Check before you act",
+      body: "Read the AI analysis: recent form, line movement, web news and the risk flags.",
+    },
+    {
+      icon: BarChart3,
+      title: "Track and verify",
+      body: "Track bets for free (no real money) and check SpinEdge's public record of every flagged bet.",
     },
   ];
   return (
     <section className="relative overflow-hidden rounded-3xl border border-border bg-surface p-6 sm:p-8">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-accent/15 blur-3xl"
-      />
+      <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-good/10 blur-3xl" />
       <button
         type="button"
         onClick={onDismiss}
@@ -57,19 +63,19 @@ function Welcome({ onDismiss }: { onDismiss: () => void }) {
       >
         <X className="h-4 w-4" aria-hidden />
       </button>
-      <p className="text-sm font-medium text-accent">Table tennis, called before the first serve</p>
-      <h1 className="mt-2 max-w-xl text-3xl font-semibold tracking-tight text-text sm:text-4xl">
-        Who wins? Make the call, then see what SpinEdge thinks.
+      <p className="text-sm font-medium text-good-text">Table tennis betting analytics</p>
+      <h1 className="mt-2 max-w-2xl text-3xl font-semibold tracking-tight text-text sm:text-4xl">
+        Bettors don&apos;t win by picking winners. They win when the price is wrong.
       </h1>
       <p className="mt-3 max-w-xl text-text-2">
-        SpinEdge rates every player from their results and predicts each match. Pick your winners, and find out whether
-        your judgement beats the model.
+        SpinEdge puts a calibrated probability next to the bookmakers&apos; odds for every match, flags the gaps, and shows
+        its own track record so you can judge whether to trust it.
       </p>
       <ol className="mt-6 grid gap-3 sm:grid-cols-3">
         {steps.map((s, i) => (
           <li key={s.title} className="rounded-2xl bg-surface-2 p-4">
             <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent/15 text-accent">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-good/15 text-good-text">
                 <s.icon className="h-4 w-4" aria-hidden />
               </span>
               <span className="text-xs font-medium text-text-3">Step {i + 1}</span>
@@ -80,11 +86,11 @@ function Welcome({ onDismiss }: { onDismiss: () => void }) {
         ))}
       </ol>
       <div className="mt-6 flex flex-wrap gap-3">
-        <LinkButton href="#up-next" size="lg">
-          Make your first pick <ArrowRight className="h-4 w-4" aria-hidden />
+        <LinkButton href="#value" size="lg">
+          See today&apos;s value spots <ArrowRight className="h-4 w-4" aria-hidden />
         </LinkButton>
-        <LinkButton href="/players" variant="outline" size="lg">
-          <Users className="h-4 w-4" aria-hidden /> Find players
+        <LinkButton href="/about" variant="outline" size="lg">
+          How value works
         </LinkButton>
       </div>
     </section>
@@ -94,61 +100,113 @@ function Welcome({ onDismiss }: { onDismiss: () => void }) {
 function Scoreboard() {
   const { card, ready } = useScoredPicks();
   if (!ready) return <Skeleton className="h-36 w-full rounded-2xl" />;
-  const beating =
-    card.accuracy !== null && card.spinEdgeAccuracy !== null ? card.accuracy - card.spinEdgeAccuracy : null;
   return (
     <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-sm text-text-3">Your scorecard</p>
+          <p className="text-sm text-text-3">Your tracked bets</p>
           <p className="mt-0.5 text-lg font-semibold text-text">
             {card.settled === 0
               ? card.pending > 0
-                ? `${card.pending} pick${card.pending === 1 ? "" : "s"} waiting for results`
-                : "Make a pick to start scoring"
-              : beating === null
-                ? `${card.correct} of ${card.settled} picks right`
-                : beating > 0
-                  ? "You're ahead of SpinEdge"
-                  : beating === 0
-                    ? "Level with SpinEdge"
-                    : "SpinEdge is ahead, for now"}
+                ? `${card.pending} bet${card.pending === 1 ? "" : "s"} waiting for results`
+                : "Track a bet to start your record"
+              : card.profit >= 0
+                ? `Up ${units(card.profit)} on ${card.staked} priced bets`
+                : `Down ${units(card.profit).replace("-", "")} on ${card.staked} priced bets`}
           </p>
         </div>
         <LinkButton href="/me" variant="soft" size="sm">
-          All my picks <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          My bets <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </LinkButton>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <ScoreStat label="Points" value={num(card.points)} />
+        <ScoreStat label="Profit" value={units(card.profit)} hint="1 unit per bet" />
+        <ScoreStat label="ROI" value={card.roi === null ? "–" : signedPct(card.roi)} />
         <ScoreStat
-          label="Your accuracy"
+          label="Winners picked"
           value={pct(card.accuracy)}
           hint={card.spinEdgeAccuracy !== null ? `SpinEdge ${pct(card.spinEdgeAccuracy)}` : undefined}
         />
-        <ScoreStat label="Waiting for results" value={num(card.pending)} />
         <ScoreStat
           label="Streak"
           value={
             <span className="inline-flex items-center gap-1">
               {card.currentStreak}
-              {card.currentStreak >= 3 && <Flame className="h-5 w-5 text-serious" aria-label="on fire" />}
+              {card.currentStreak >= 3 && <Flame className="h-5 w-5 text-serious" aria-label="on a run" />}
             </span>
           }
-          hint={`Best ${card.bestStreak}`}
+          hint={`${card.pending} pending`}
         />
       </dl>
     </section>
   );
 }
 
-function ScoreStat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
+function ScoreStat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
   return (
     <div className="rounded-xl bg-surface-2 px-4 py-3">
       <dt className="text-xs text-text-3">{label}</dt>
       <dd className="tabular mt-1 text-2xl font-semibold text-text">{value}</dd>
       {hint && <dd className="text-xs text-text-3">{hint}</dd>}
     </div>
+  );
+}
+
+function ValueSpots({ now }: { now: string | undefined }) {
+  const health = useHealth();
+  const spots = useQuery({
+    queryKey: ["matches", "home-value"],
+    queryFn: () => api.matches({ status: "upcoming", value_only: true, limit: 6 }),
+  });
+  return (
+    <section id="value" className="scroll-mt-20">
+      <SectionTitle
+        title={
+          <span className="inline-flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-good" aria-hidden /> Value spots
+          </span>
+        }
+        action={
+          <Link href="/matches?view=value" className="inline-flex items-center gap-1 text-sm text-accent hover:underline">
+            All value spots <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          </Link>
+        }
+      />
+      {spots.error ? (
+        <Card>
+          <ErrorState error={spots.error} onRetry={() => spots.refetch()} />
+        </Card>
+      ) : spots.isPending || !now ? (
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <MatchCardSkeleton key={i} />
+          ))}
+        </div>
+      ) : spots.data.items.length === 0 ? (
+        <Card>
+          <EmptyState
+            title="No value spots right now"
+            icon={<TrendingUp className="h-7 w-7 text-text-3" aria-hidden />}
+          >
+            {health.data && !health.data.has_model
+              ? "SpinEdge's model is still collecting results for this data, so it isn't flagging value yet. Rating estimates are shown in the meantime."
+              : "None of the upcoming prices beat SpinEdge's chances by enough to cover the bookmaker's margin. That's normal: most prices are fair."}
+          </EmptyState>
+        </Card>
+      ) : (
+        <>
+          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {spots.data.items.map((m) => (
+              <MatchCard key={m.id} m={m} now={now} />
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-text-3">
+            Sorted by expected return. A value flag means SpinEdge rates a player at least 3 points above the market and the
+            best price pays more than that chance deserves. It&apos;s an estimate, not a guarantee.
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -169,7 +227,7 @@ function YourPlayers({ now }: { now: string | undefined }) {
       <SectionTitle
         title={
           <span className="inline-flex items-center gap-2">
-            <Star className="h-4 w-4 fill-warning text-warning" aria-hidden /> Your players
+            <Star className="h-4 w-4 fill-warning text-warning" aria-hidden /> Players you follow
           </span>
         }
         action={
@@ -202,9 +260,7 @@ function YourPlayers({ now }: { now: string | undefined }) {
         </div>
       ) : matches.data.items.length === 0 ? (
         <Card>
-          <EmptyState title="None of your players have a match coming up">
-            New fixtures appear as soon as they&apos;re scheduled.
-          </EmptyState>
+          <EmptyState title="None of your players have a match coming up">New fixtures appear as soon as they&apos;re scheduled.</EmptyState>
         </Card>
       ) : (
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -218,18 +274,15 @@ function YourPlayers({ now }: { now: string | undefined }) {
 }
 
 function SuggestedPlayers() {
-  const players = useQuery({
-    queryKey: ["players", "suggested"],
-    queryFn: () => api.players({ sort: "rating", limit: 6 }),
-  });
+  const players = useQuery({ queryKey: ["players", "suggested"], queryFn: () => api.players({ sort: "rating", limit: 5 }) });
   if (players.error || (players.data && players.data.items.length === 0)) return null;
   return (
     <section>
       <SectionTitle
-        title="Top players to follow"
+        title="Follow players to see their matches first"
         action={
-          <Link href="/players" className="text-sm text-accent hover:underline">
-            All players
+          <Link href="/players" className="inline-flex items-center gap-1 text-sm text-accent hover:underline">
+            <Users className="h-3.5 w-3.5" aria-hidden /> All players
           </Link>
         }
       />
@@ -261,11 +314,11 @@ function SuggestedPlayers() {
 }
 
 function UpNext({ now }: { now: string | undefined }) {
-  const upcoming = useQuery({ queryKey: ["matches", "home-upcoming"], queryFn: () => api.matches({ status: "upcoming", limit: 9 }) });
+  const upcoming = useQuery({ queryKey: ["matches", "home-upcoming"], queryFn: () => api.matches({ status: "upcoming", limit: 6 }) });
   return (
-    <section id="up-next" className="scroll-mt-20">
+    <section>
       <SectionTitle
-        title="Up next"
+        title="Starting soon"
         action={
           <Link href="/matches" className="inline-flex items-center gap-1 text-sm text-accent hover:underline">
             All matches <ArrowRight className="h-3.5 w-3.5" aria-hidden />
@@ -278,7 +331,7 @@ function UpNext({ now }: { now: string | undefined }) {
         </Card>
       ) : upcoming.isPending || !now ? (
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
+          {Array.from({ length: 3 }).map((_, i) => (
             <MatchCardSkeleton key={i} />
           ))}
         </div>
@@ -292,7 +345,7 @@ function UpNext({ now }: { now: string | undefined }) {
               </LinkButton>
             }
           >
-            Check back soon: new fixtures are added as they&apos;re scheduled.
+            New fixtures are added as they&apos;re scheduled.
           </EmptyState>
         </Card>
       ) : (
@@ -328,24 +381,34 @@ function LatestResults({ now }: { now: string | undefined }) {
   );
 }
 
-function AccuracyTeaser() {
+function RecordTeaser() {
   const record = useQuery({ queryKey: ["track-record"], queryFn: () => api.trackRecord(100) });
   const model = record.data?.metrics.find((m) => m.name === "lgbm");
   if (!model || !record.data) return null;
+  const b = record.data.betting;
   return (
     <Link
       href="/accuracy"
       className="group flex flex-wrap items-center gap-4 rounded-2xl border border-border bg-surface p-5 hover:border-text-3/40"
     >
       <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
-        <Sparkles className="h-5 w-5" aria-hidden />
+        <BarChart3 className="h-5 w-5" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
         <p className="font-medium text-text">
-          SpinEdge&apos;s favourite won <span className="tabular">{pct(model.accuracy)}</span> of{" "}
-          <span className="tabular">{num(record.data.matches)}</span> matches
+          {b && b.roi !== null ? (
+            <>
+              SpinEdge&apos;s flagged bets: <span className="tabular">{signedPct(b.roi)}</span> ROI over{" "}
+              <span className="tabular">{num(b.bets)}</span> bets
+            </>
+          ) : (
+            <>
+              SpinEdge&apos;s favourite won <span className="tabular">{pct(model.accuracy)}</span> of{" "}
+              <span className="tabular">{num(record.data.matches)}</span> matches
+            </>
+          )}
         </p>
-        <p className="text-sm text-text-2">Every prediction was made before the match. See how it&apos;s measured.</p>
+        <p className="text-sm text-text-2">Every number was predicted before the match. See the full record.</p>
       </div>
       <ArrowRight className="h-5 w-5 text-text-3 transition-transform group-hover:translate-x-0.5" aria-hidden />
     </Link>

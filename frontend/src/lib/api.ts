@@ -23,6 +23,19 @@ export type MatchSummary = {
   /** SpinEdge's probability for player A: the model, else the rating estimate. */
   prob_a: number | null;
   prob_source: "model" | "rating" | null;
+  /** Margin-free market probability for A (latest pre-start odds, all bookmakers). */
+  market_prob_a: number | null;
+  /** Model minus market for A, in probability (0.05 = 5 points). */
+  edge_a: number | null;
+  /** Best latest pre-start price per player across bookmakers. */
+  odds_a: number | null;
+  odds_b: number | null;
+  bookmakers: number | null;
+  /** Set when SpinEdge rates a side 3+ points above the market with a positive expected return. */
+  value_side: "A" | "B" | null;
+  value_edge: number | null;
+  value_price: number | null;
+  value_ev: number | null;
 };
 
 export type MatchList = {
@@ -56,12 +69,28 @@ export type FactorRow = {
 
 export type HeadToHeadMatch = { id: number; start_time: string; winner_name: string | null; score: string | null };
 
+export type OddsPoint = {
+  bookmaker: string;
+  kind: string;
+  captured_at: string;
+  odds_a: number;
+  odds_b: number;
+  fair_prob_a: number;
+};
+
 export type MatchDetail = {
   match: MatchSummary;
   best_of: number;
   sets: SetScore[];
-  prediction: { elo_prob_a: number; model_prob_a: number | null };
+  prediction: {
+    elo_prob_a: number;
+    model_prob_a: number | null;
+    market_open_prob_a: number | null;
+    market_latest_prob_a: number | null;
+    edge_a: number | null;
+  };
   factors: FactorRow[];
+  odds: OddsPoint[];
   head_to_head: HeadToHeadMatch[];
   dataset: string;
 };
@@ -113,12 +142,23 @@ export type TrackRecord = {
   matches: number;
   metrics: { name: string; label: string; log_loss: number; brier: number; accuracy: number; ece: number }[];
   calibration: { model: string; mean_pred: number; observed: number; count: number }[];
+  roi: { time: string; cumulative_profit: number; bets: number }[];
+  betting: {
+    bets: number;
+    roi: number | null;
+    roi_ci_low: number | null;
+    roi_ci_high: number | null;
+    clv: number | null;
+    max_drawdown: number;
+    edge_threshold: number;
+  } | null;
   history: {
     id: number;
     start_time: string;
     player_a: string;
     player_b: string;
     model_prob_a: number;
+    market_prob_a: number | null;
     a_won: boolean;
   }[];
   confidence_bands: { low: number; high: number; matches: number; predicted: number; favourite_won: number }[];
@@ -128,13 +168,23 @@ export type RiskType = "suspicious_line_movement" | "small_sample" | "fatigue" |
 
 export type AnalystView = {
   summary: string;
-  /** In the fan preview prompt (v2): "How they match up". */
+  /** What the odds say (v3). In the fan preview prompt (v2): "How they match up". */
   market_view: string;
-  /** In the fan preview prompt (v2): "Why SpinEdge leans this way". */
+  /** Why model and market differ (v3). In v2: "Why SpinEdge leans this way". */
   model_vs_market: string;
   key_factors: { factor: string; direction: "favours_a" | "favours_b" | "neutral"; importance: "low" | "medium" | "high" }[];
   risk_flags: { type: RiskType; detail: string }[];
   confidence: "low" | "medium" | "high";
+  suggested_adjustment: { points: number; reasoning: string } | null;
+};
+
+export type ResearchInfo = {
+  status: string;
+  searched_at: string;
+  findings: string | null;
+  sources: { title: string; url: string }[];
+  queries: string[];
+  error: string | null;
 };
 
 export type AnalystResponse = {
@@ -147,6 +197,12 @@ export type AnalystResponse = {
   created_at: string | null;
   view: AnalystView | null;
   error: string | null;
+  model_prob_a: number | null;
+  adjusted_prob_a: number | null;
+  llm_adjustment_enabled: boolean;
+  research: ResearchInfo | null;
+  /** Why web research can't run for this match (null = it can). */
+  web_research_unavailable: string | null;
 };
 
 export class ApiError extends Error {
@@ -186,6 +242,7 @@ export type MatchFilters = {
   search?: string;
   ids?: number[];
   player_ids?: number[];
+  value_only?: boolean;
   limit?: number;
   offset?: number;
 };
