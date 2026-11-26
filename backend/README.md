@@ -170,6 +170,12 @@ They are **not** evidence of an edge in real markets.
 
 ## Model and backtest
 
+**Walkthrough:** [notebooks/how_the_model_is_trained.ipynb](notebooks/how_the_model_is_trained.ipynb)
+runs every training step on the real Setka data with the package's own code (Elo,
+features, the leakage check, training, calibration, walk-forward) and reproduces the
+real-data report. Open it in VS Code with the `.venv` interpreter, or run it with
+`uv run python -m nbconvert --to notebook --execute --inplace notebooks/how_the_model_is_trained.ipynb`.
+
 ### Models compared
 
 | name | what it is |

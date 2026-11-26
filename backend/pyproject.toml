@@ -26,7 +26,9 @@ spinedge = "spinedge.cli:app"
 
 [dependency-groups]
 dev = [
+    "ipykernel>=7.4.0",
     "mypy>=1.10",
+    "nbconvert>=7.17.2",
     "pandas-stubs>=2.2",
     "pytest>=8.0",
     "pytest-cov>=5.0",
