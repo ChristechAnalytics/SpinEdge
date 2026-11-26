@@ -15,8 +15,18 @@ from typing import Any
 
 import pandas as pd
 
-from spinedge.analyst.schemas import MarketContext, MatchContext, OddsMove, PlayerContext
-from spinedge.db.models import OddsKind
+from spinedge.analyst.schemas import (
+    MarketContext,
+    MatchContext,
+    OddsMove,
+    PlayerContext,
+    RecentMatch,
+    WebResearch,
+)
+from spinedge.db.models import MatchStatus, OddsKind
+
+RECENT_MATCHES = 10
+H2H_MATCHES = 10
 
 SMALL_SAMPLE_MATCHES = 15
 
@@ -122,6 +132,57 @@ def _data_gaps(
     return gaps
 
 
+def _recent_row(r: pd.Series, player_id: int, features: pd.DataFrame) -> RecentMatch:
+    me_a = int(r["player_a_id"]) == player_id
+    opp_side = "b" if me_a else "a"
+    mine, theirs = (r["sets_a"], r["sets_b"]) if me_a else (r["sets_b"], r["sets_a"])
+    rating = features[f"elo_{opp_side}"].get(r["match_id"], float("nan"))
+    return RecentMatch(
+        date_utc=f"{pd.Timestamp(r['start_time']):%Y-%m-%dT%H:%MZ}",
+        opponent=str(r["player_b"] if me_a else r["player_a"]),
+        opponent_rating=round(float(rating), 1) if not pd.isna(rating) else 1500.0,
+        result="W" if int(r["winner_id"]) == player_id else "L",
+        sets=None if pd.isna(mine) else f"{int(mine)}-{int(theirs)}",
+    )
+
+
+def match_history(
+    matches: pd.DataFrame, features: pd.DataFrame, match: pd.Series
+) -> tuple[list[RecentMatch], list[RecentMatch], list[RecentMatch]]:
+    """Each player's last matches and the earlier meetings, all before this match.
+
+    Args:
+        matches: :func:`spinedge.db.queries.load_matches` rows.
+        features: Feature table indexed by match id (for opponents' ratings then).
+        match: The match being analysed.
+
+    Returns:
+        ``(recent_a, recent_b, head_to_head)``, newest first, from each player's side
+        (head-to-head from player A's side). Only completed matches that started
+        before this one are used.
+    """
+    start = pd.Timestamp(match["start_time"])
+    done = matches[
+        (matches["status"] == MatchStatus.COMPLETED)
+        & (matches["start_time"] < start)
+        & matches["winner_id"].notna()
+    ].sort_values("start_time", ascending=False)
+    a, b = int(match["player_a_id"]), int(match["player_b_id"])
+
+    def involving(pid: int) -> pd.DataFrame:
+        return done[(done["player_a_id"] == pid) | (done["player_b_id"] == pid)]
+
+    def last(pid: int) -> list[RecentMatch]:
+        rows = involving(pid).head(RECENT_MATCHES).iterrows()
+        return [_recent_row(r, pid, features) for _, r in rows]
+
+    recent_a, recent_b = last(a), last(b)
+    meetings = involving(a)
+    meetings = meetings[(meetings["player_a_id"] == b) | (meetings["player_b_id"] == b)]
+    h2h = [_recent_row(r, a, features) for _, r in meetings.head(H2H_MATCHES).iterrows()]
+    return recent_a, recent_b, h2h
+
+
 def build_context(
     *,
     match: pd.Series,
@@ -131,6 +192,8 @@ def build_context(
     as_of: datetime,
     notes: str | None = None,
     include_market: bool = True,
+    history: tuple[list[RecentMatch], list[RecentMatch], list[RecentMatch]] | None = None,
+    web_research: WebResearch | None = None,
 ) -> MatchContext:
     """Assemble the analyst input for one match.
 
@@ -142,6 +205,8 @@ def build_context(
         as_of: Decision time (naive UTC); later odds are excluded.
         notes: Optional human-supplied context.
         include_market: False leaves bookmaker odds out entirely (fan preview prompts).
+        history: Output of :func:`match_history` (prompts that use match history).
+        web_research: Findings gathered before the match (prompts with web research).
     """
     start = pd.Timestamp(match["start_time"]).to_pydatetime()
     a = _player(str(match["player_a"]), features, "a")
@@ -163,4 +228,8 @@ def build_context(
         market=market,
         data_gaps=_data_gaps(a, b, h2h_n, market),
         notes=notes.strip() if notes and notes.strip() else None,
+        recent_matches_a=history[0] if history else None,
+        recent_matches_b=history[1] if history else None,
+        head_to_head_matches=history[2] if history else None,
+        web_research=web_research,
     )

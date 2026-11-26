@@ -21,6 +21,8 @@ from spinedge.features import build_features
 from spinedge.features.market import fair_prob_a
 from spinedge.timeutils import utcnow
 
+VALUE_MIN_EDGE = 0.03
+"""Smallest model-minus-market gap (probability points) flagged as possible value."""
 RANKED_MIN_MATCHES = 5
 """Completed matches a player needs before they get a ranking position."""
 LIVE_ID_PREFIX = "OP-"
@@ -51,9 +53,12 @@ class DataStore:
     """Margin-free consensus P(A) from the latest pre-match snapshot of each bookmaker."""
     live: bool = False
     """True for live data (real clock); False for historical or synthetic datasets."""
-    now: pd.Timestamp = field(default_factory=lambda: pd.Timestamp(utcnow()))
-    """The dataset's "current time": the real clock for live data, otherwise just
-    before the first scheduled match (so a fixed dataset still has upcoming matches)."""
+    fixed_now: pd.Timestamp | None = None
+    """Clock of a fixed (historical or synthetic) dataset; None for live data."""
+    best_odds: pd.DataFrame = field(default_factory=pd.DataFrame)
+    """Best latest pre-start price for each player across bookmakers (odds_a, odds_b)."""
+    value: pd.DataFrame = field(default_factory=pd.DataFrame)
+    """Possible value per match: side, edge, price, ev (model probabilities only)."""
     players: pd.DataFrame = field(default_factory=pd.DataFrame)
     """One row per player: rating, record, form, rank, next match."""
     appearances: pd.DataFrame = field(default_factory=pd.DataFrame)
@@ -81,13 +86,21 @@ class DataStore:
         store = cls(matches, snaps, features, predictions)
         store.latest_market = store._latest_market()
         store.live = bool(matches["external_id"].astype(str).str.startswith(LIVE_ID_PREFIX).any())
-        store.now = store._clock()
+        store.fixed_now = None if store.live else store._clock()
+        store.best_odds = store._best_odds()
+        store.value = store._value_table()
         store.appearances = store._appearances()
         store.players = store._player_table()
         return store
 
+    @property
+    def now(self) -> pd.Timestamp:
+        """The dataset's "current time": the real clock for live data, otherwise just
+        before the first scheduled match (so a fixed dataset still has upcoming matches)."""
+        return self.fixed_now if self.fixed_now is not None else pd.Timestamp(utcnow())
+
     def _clock(self) -> pd.Timestamp:
-        if self.live or self.matches.empty:
+        if self.matches.empty:
             return pd.Timestamp(utcnow())
         scheduled = self.matches[self.matches["status"] == MatchStatus.SCHEDULED]
         if not scheduled.empty:
@@ -156,6 +169,40 @@ class DataStore:
         latest = pre.sort_values("captured_at").groupby(["match_id", "bookmaker"]).last()
         fair = fair_prob_a(latest["odds_a"], latest["odds_b"], "proportional")
         return fair.groupby(level="match_id").mean()
+
+    def _latest_snapshots(self) -> pd.DataFrame:
+        start = self.snapshots["match_id"].map(self.matches["start_time"])
+        pre = self.snapshots[self.snapshots["captured_at"] < start]
+        return pre.sort_values("captured_at").groupby(["match_id", "bookmaker"]).last()
+
+    def _best_odds(self) -> pd.DataFrame:
+        if self.snapshots.empty:
+            return pd.DataFrame(columns=["odds_a", "odds_b", "bookmakers"])
+        latest = self._latest_snapshots()
+        g = latest.groupby(level="match_id")
+        return pd.DataFrame(
+            {"odds_a": g["odds_a"].max(), "odds_b": g["odds_b"].max(), "bookmakers": g.size()}
+        )
+
+    def _value_table(self) -> pd.DataFrame:
+        cols = ["side", "edge", "price", "ev"]
+        if "p_lgbm" not in self.predictions or self.best_odds.empty or self.latest_market.empty:
+            return pd.DataFrame(columns=cols)
+        model = self.predictions["p_lgbm"].astype(float).dropna()
+        df = pd.DataFrame({"model": model})
+        df["market"] = self.latest_market.reindex(df.index)
+        df = df.join(self.best_odds[["odds_a", "odds_b"]], how="inner").dropna()
+        if df.empty:
+            return pd.DataFrame(columns=cols)
+        diff = df["model"] - df["market"]
+        side_a = diff > 0
+        out = pd.DataFrame(index=df.index)
+        out["side"] = side_a.map({True: "A", False: "B"})
+        out["edge"] = diff.abs()
+        out["price"] = df["odds_a"].where(side_a, df["odds_b"])
+        p_side = df["model"].where(side_a, 1 - df["model"])
+        out["ev"] = p_side * out["price"] - 1
+        return out[(out["edge"] >= VALUE_MIN_EDGE) & (out["ev"] > 0)]
 
     # --- lookups -------------------------------------------------------------
 

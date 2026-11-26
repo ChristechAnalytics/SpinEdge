@@ -12,7 +12,7 @@ import pandas as pd
 import typer
 
 from spinedge.analyst.adjust import evaluate_adjustment, final_probability
-from spinedge.analyst.context import build_context
+from spinedge.analyst.context import build_context, match_history
 from spinedge.analyst.prompts import load_template
 from spinedge.analyst.schemas import MatchContext
 from spinedge.config import get_settings
@@ -64,6 +64,7 @@ class _Data:
             raise typer.BadParameter(f"match {match_id} is not in the database")
         match = cast(pd.Series, self.matches.loc[match_id])
         as_of = pd.Timestamp(match["start_time"]) - timedelta(minutes=minutes_before)
+        template = load_template(get_settings().llm_prompt_version)
         return build_context(
             match=match,
             features=cast(pd.Series, self.features.loc[match_id]),
@@ -71,7 +72,10 @@ class _Data:
             model_probability_a=self.model_probability(match_id),
             as_of=as_of.to_pydatetime(),
             notes=notes,
-            include_market=load_template(get_settings().llm_prompt_version).uses_odds,
+            include_market=template.uses_odds,
+            history=match_history(self.matches, self.features, match)
+            if template.uses_history
+            else None,
         )
 
 

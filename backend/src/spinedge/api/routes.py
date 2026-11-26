@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal, cast
 
@@ -11,9 +12,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select
 
 from spinedge.analyst.adjust import adjusted_probability, final_probability
-from spinedge.analyst.context import build_context
-from spinedge.analyst.prompts import input_hash, load_template
+from spinedge.analyst.context import build_context, match_history
+from spinedge.analyst.prompts import PromptTemplate, input_hash, load_template
 from spinedge.analyst.providers import DEFAULT_MODELS
+from spinedge.analyst.research import as_context as research_context
+from spinedge.analyst.research import latest_research, run_research
 from spinedge.analyst.schemas import MatchContext
 from spinedge.analyst.service import view_of
 from spinedge.api import schemas as s
@@ -21,7 +24,7 @@ from spinedge.api.data import DataStore, clean
 from spinedge.backtest.betting import BettingConfig, price_table, simulate, summarize_bets
 from spinedge.backtest.metrics import calibration_table, summarize
 from spinedge.config import Settings
-from spinedge.db.models import MatchAnalysis, MatchStatus
+from spinedge.db.models import MatchAnalysis, MatchResearch, MatchStatus
 
 router = APIRouter()
 
@@ -74,7 +77,27 @@ def _summary(store: DataStore, row: pd.Series) -> s.MatchSummary:
         state=cast(
             Literal["upcoming", "awaiting_result", "finished", "cancelled"], store.state(row)
         ),
+        **_prices(store, mid),
     )
+
+
+def _prices(store: DataStore, mid: int) -> dict[str, Any]:
+    """Best odds and the value flag for a match summary."""
+    out: dict[str, Any] = {}
+    if mid in store.best_odds.index:
+        b = cast(dict[str, Any], store.best_odds.loc[mid].to_dict())
+        out.update(
+            odds_a=float(b["odds_a"]), odds_b=float(b["odds_b"]), bookmakers=int(b["bookmakers"])
+        )
+    if mid in store.value.index:
+        v = cast(dict[str, Any], store.value.loc[mid].to_dict())
+        out.update(
+            value_side=str(v["side"]),
+            value_edge=float(v["edge"]),
+            value_price=float(v["price"]),
+            value_ev=float(v["ev"]),
+        )
+    return out
 
 
 def _int_list(text: str | None) -> list[int] | None:
@@ -123,6 +146,9 @@ def list_matches(
     player_ids: Annotated[
         str | None, Query(description="Comma-separated player ids (either side)")
     ] = None,
+    value_only: Annotated[
+        bool, Query(description="Only matches with a value flag, best expected return first")
+    ] = False,
 ) -> s.MatchList:
     """Matches, newest first (upcoming: soonest first).
 
@@ -157,7 +183,11 @@ def list_matches(
         ]
     if with_prediction:
         m = m[m.index.isin(store.predictions.index)]
-    m = m.sort_values("start_time", ascending=status == "upcoming")
+    if value_only:
+        m = m[m.index.isin(store.value.index)]
+        m = m.assign(_ev=store.value["ev"].reindex(m.index)).sort_values("_ev", ascending=False)
+    else:
+        m = m.sort_values("start_time", ascending=status == "upcoming")
     page = m.iloc[offset : offset + limit]
     return s.MatchList(
         items=[_summary(store, row) for _, row in page.iterrows()],
@@ -593,25 +623,68 @@ def _confidence_bands(done: pd.DataFrame) -> list[s.ConfidenceBand]:
 # --- analyst -----------------------------------------------------------------------
 
 
+def _research_available(
+    store: DataStore, settings: Settings, template: PromptTemplate, match_id: int
+) -> str | None:
+    """None when web research can run for this match, else the reason it can't."""
+    if not template.uses_web:
+        return "This analysis prompt doesn't use web research."
+    if not settings.analyst_web_research:
+        return "Web research is switched off (SPINEDGE_ANALYST_WEB_RESEARCH)."
+    if not store.live:
+        return "Web research is only used with live data (this dataset is historical or simulated)."
+    if store.state(store.match(match_id)) != "upcoming":
+        return "Web research is only done before a match starts, so it can't contain the result."
+    if settings.llm_provider != "gemini":
+        return "Web research currently needs the Gemini provider."
+    return None
+
+
 def _context(
-    store: DataStore, settings: Settings, match_id: int, include_market: bool = True
+    store: DataStore,
+    settings: Settings,
+    match_id: int,
+    template: PromptTemplate,
+    research: MatchResearch | None = None,
 ) -> MatchContext:
     row = store.match(match_id)
     model = store.model_prob(match_id)
     f = store.feature_row(match_id)
     as_of = pd.Timestamp(row["start_time"]) - timedelta(minutes=settings.analyst_as_of_minutes)
+    history = match_history(store.matches, store.features, row) if template.uses_history else None
     return build_context(
         match=row,
         features=f,
         snapshots=store.snapshots_for(match_id),
         model_probability_a=model if model is not None else float(f["elo_prob_a"]),
         as_of=as_of.to_pydatetime(),
-        include_market=include_market,
+        include_market=template.uses_odds,
+        history=history,
+        web_research=research_context(research) if template.uses_web else None,
+    )
+
+
+def _research_info(row: MatchResearch | None) -> s.ResearchInfo | None:
+    if row is None:
+        return None
+    return s.ResearchInfo(
+        status=row.status,
+        searched_at=row.created_at,
+        findings=row.findings,
+        sources=[s.WebSourceOut(**x) for x in json.loads(row.sources_json or "[]")],
+        queries=json.loads(row.queries_json or "[]"),
+        error=row.error,
     )
 
 
 def _analyst_response(
-    settings: Settings, ctx: MatchContext, row: MatchAnalysis | None, model_name: str, tag: str
+    settings: Settings,
+    ctx: MatchContext,
+    row: MatchAnalysis | None,
+    model_name: str,
+    tag: str,
+    research: MatchResearch | None,
+    research_unavailable: str | None,
 ) -> s.AnalystResponse:
     view = view_of(row)
     enabled = settings.llm_adjustment == "on"
@@ -630,6 +703,8 @@ def _analyst_response(
         displayed_prob_a=final_probability(p, view, enabled=enabled),
         llm_adjustment_enabled=enabled,
         as_of_minutes=settings.analyst_as_of_minutes,
+        research=_research_info(research),
+        web_research_unavailable=research_unavailable,
     )
 
 
@@ -640,8 +715,9 @@ def get_analysis(request: Request, match_id: int) -> s.AnalystResponse:
     _require(store, match_id)
     template = load_template(settings.llm_prompt_version)
     model_name = settings.llm_model or DEFAULT_MODELS[settings.llm_provider]
-    ctx = _context(store, settings, match_id, template.uses_odds)
     with request.app.state.session_factory() as session:
+        research = latest_research(session, match_id) if template.uses_web else None
+        ctx = _context(store, settings, match_id, template, research)
         row = session.scalars(
             select(MatchAnalysis).where(
                 MatchAnalysis.match_id == match_id,
@@ -650,12 +726,19 @@ def get_analysis(request: Request, match_id: int) -> s.AnalystResponse:
                 MatchAnalysis.input_hash == input_hash(ctx, template),
             )
         ).first()
-        return _analyst_response(settings, ctx, row, model_name, template.tag)
+        unavailable = _research_available(store, settings, template, match_id)
+        return _analyst_response(
+            settings, ctx, row, model_name, template.tag, research, unavailable
+        )
 
 
 @router.post("/analyst/{match_id}", response_model=s.AnalystResponse)
 def generate_analysis(request: Request, match_id: int, refresh: bool = False) -> s.AnalystResponse:
-    """Generate (or return the cached) analysis. Calls the configured LLM when needed."""
+    """Generate (or return the cached) analysis. Calls the configured LLM when needed.
+
+    For upcoming live matches with a web-research prompt, a Google Search research
+    step runs first (once per match, or again with ``refresh``).
+    """
     from spinedge.analyst.client import AnalystClient
     from spinedge.analyst.providers import make_provider
     from spinedge.analyst.service import AnalystService
@@ -663,14 +746,29 @@ def generate_analysis(request: Request, match_id: int, refresh: bool = False) ->
     store, settings = _store(request), _settings(request)
     _require(store, match_id)
     template = load_template(settings.llm_prompt_version)
-    ctx = _context(store, settings, match_id, template.uses_odds)
     provider = make_provider(
         settings.llm_provider,
         model=settings.llm_model,
         effort=settings.llm_effort,
         api_key=settings.llm_api_key,
     )
+    unavailable = _research_available(store, settings, template, match_id)
     with request.app.state.session_factory() as session:
+        research = latest_research(session, match_id) if template.uses_web else None
+        if unavailable is None and (refresh or research is None):
+            fresh = run_research(
+                session,
+                provider,
+                template,
+                store.match(match_id),
+                now=store.now.to_pydatetime(),
+                log_dir=settings.llm_log_dir,
+            )
+            if fresh.status == "ok":
+                research = fresh
+        ctx = _context(store, settings, match_id, template, research)
         service = AnalystService(session, AnalystClient(provider, template), settings.llm_log_dir)
         row = service.analyze(ctx, refresh=refresh)
-        return _analyst_response(settings, ctx, row, provider.model, template.tag)
+        return _analyst_response(
+            settings, ctx, row, provider.model, template.tag, research, unavailable
+        )

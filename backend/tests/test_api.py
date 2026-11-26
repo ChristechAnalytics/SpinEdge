@@ -64,6 +64,7 @@ def client(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
         llm_provider="gemini",
         llm_model="fake-model",
         llm_log_dir=tmp / "logs",
+        llm_prompt_version="v3",
     )
     with TestClient(create_app(settings)) as c:
         yield c
@@ -264,11 +265,19 @@ def test_fan_preview_prompt_contains_no_odds(
             return super().complete(system, user, schema)
 
     monkeypatch.setattr("spinedge.analyst.providers.make_provider", lambda *a, **k: Capture())
-    ids = [
-        m["id"]
-        for m in client.get("/matches", params={"status": "upcoming", "limit": 5}).json()["items"]
-    ]
-    made = client.post(f"/analyst/{ids[-1]}").json()
+    state = client.app.state  # type: ignore[attr-defined]
+    original = state.settings
+    state.settings = original.model_copy(update={"llm_prompt_version": "v2"})
+    try:
+        ids = [
+            m["id"]
+            for m in client.get("/matches", params={"status": "upcoming", "limit": 5}).json()[
+                "items"
+            ]
+        ]
+        made = client.post(f"/analyst/{ids[-1]}").json()
+    finally:
+        state.settings = original
     assert made["prompt_version"] == "analyst/v2"
     assert prompts, "the provider was not called"
     user_part = prompts[0].split("<match_data>")[1]
@@ -283,3 +292,48 @@ def test_track_record_confidence_bands_and_rating_calibration(client: TestClient
     bands = body["confidence_bands"]
     assert bands and sum(b["matches"] for b in bands) == body["matches"]
     assert all(0.5 <= b["predicted"] <= 1 and 0 <= b["favourite_won"] <= 1 for b in bands)
+
+
+# --- bettor features --------------------------------------------------------------------
+
+
+def test_value_flags_on_summaries(client: TestClient) -> None:
+    body = client.get("/matches", params={"value_only": True, "limit": 500}).json()
+    items = body["items"]
+    assert items, "the synthetic data should contain value spots"
+    evs = [m["value_ev"] for m in items]
+    assert evs == sorted(evs, reverse=True)
+    for m in items:
+        side = m["value_side"]
+        p = m["prob_a"] if side == "A" else 1 - m["prob_a"]
+        price = m["odds_a"] if side == "A" else m["odds_b"]
+        assert m["value_price"] == pytest.approx(price)
+        assert m["value_ev"] == pytest.approx(p * price - 1)
+        assert m["value_edge"] >= 0.03 and m["value_ev"] > 0
+    plain = client.get("/matches", params={"status": "completed", "limit": 50}).json()["items"]
+    assert any(m["odds_a"] is not None for m in plain)
+
+
+def test_v3_analysis_uses_odds_and_recent_matches(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts: list[str] = []
+
+    class Capture(FakeProvider):
+        def complete(self, system: str, user: str, schema: dict[str, Any]) -> RawReply:
+            prompts.append(user)
+            return super().complete(system, user, schema)
+
+    monkeypatch.setattr("spinedge.analyst.providers.make_provider", lambda *a, **k: Capture())
+    done = client.get("/matches", params={"status": "completed", "limit": 1}).json()["items"][0]
+    made = client.post(f"/analyst/{done['id']}").json()
+    assert made["prompt_version"] == "analyst/v3"
+    assert made["research"] is None and "live data" in made["web_research_unavailable"]
+    ctx = json.loads(prompts[0].split("<match_data>")[1].split("</match_data>")[0])
+    assert ctx["market"]["available"] is True
+    assert ctx["recent_matches_a"] and ctx["recent_matches_b"]
+    start = done["start_time"][:16]
+    assert all(
+        r["date_utc"][:16] < start for r in ctx["recent_matches_a"] + ctx["recent_matches_b"]
+    )
+    assert ctx["web_research"] is None

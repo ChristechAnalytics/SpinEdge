@@ -224,3 +224,23 @@ class MatchInterest(Base):
     )
     picks: Mapped[int] = mapped_column(Integer, default=0)
     last_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class MatchResearch(Base):
+    """Web research for an upcoming match, gathered by the LLM with Google Search.
+
+    Only ever run before the match starts, so it can't contain the result. The
+    latest row per match is fed to the analyst as untrusted context.
+    """
+
+    __tablename__ = "match_research"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), index=True)
+    model: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    findings: Mapped[str | None] = mapped_column(Text)
+    sources_json: Mapped[str] = mapped_column(Text, default="[]")
+    queries_json: Mapped[str] = mapped_column(Text, default="[]")
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

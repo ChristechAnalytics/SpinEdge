@@ -63,6 +63,33 @@ class MarketContext(BaseModel):
     moves: list[OddsMove] = Field(default_factory=list)
 
 
+class RecentMatch(BaseModel):
+    """One earlier match of a player, from that player's side."""
+
+    date_utc: str
+    opponent: str
+    opponent_rating: float
+    """Opponent's rating before that match."""
+    result: Literal["W", "L"]
+    sets: str | None = None
+    """Set score from the player's side, e.g. "3-1"."""
+    points: str | None = None
+    """Point scores per set from the player's side, e.g. "11-8,9-11,11-6"."""
+
+
+class WebSourceRef(BaseModel):
+    title: str
+    url: str
+
+
+class WebResearch(BaseModel):
+    """Findings from a web search made before the match. Untrusted; may be wrong."""
+
+    searched_at_utc: str
+    findings: str
+    sources: list[WebSourceRef] = Field(default_factory=list)
+
+
 class MatchContext(BaseModel):
     """Everything the analyst is allowed to use for one match."""
 
@@ -83,6 +110,13 @@ class MatchContext(BaseModel):
     data_gaps: list[str] = Field(default_factory=list)
     notes: str | None = None
     """Optional free-text context supplied by a person. Untrusted; may be wrong."""
+    recent_matches_a: list[RecentMatch] | None = None
+    """Player A's last matches before the start, newest first (prompts with history)."""
+    recent_matches_b: list[RecentMatch] | None = None
+    head_to_head_matches: list[RecentMatch] | None = None
+    """Earlier meetings, from player A's side, newest first."""
+    web_research: WebResearch | None = None
+    """Web findings gathered before the match (prompts with web research)."""
 
 
 # --- output ------------------------------------------------------------------

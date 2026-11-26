@@ -35,6 +35,24 @@ class RawReply:
     usage: dict[str, int | None] = field(default_factory=dict)
 
 
+@dataclass
+class WebSource:
+    """A web page the research step cited."""
+
+    title: str
+    url: str
+
+
+@dataclass
+class ResearchReply:
+    """Free-text findings from a web-search-grounded call, with its sources."""
+
+    text: str
+    sources: list[WebSource] = field(default_factory=list)
+    queries: list[str] = field(default_factory=list)
+    served_model: str | None = None
+
+
 class ProviderError(Exception):
     """The API call failed (auth, quota, rate limit, network, bad request...)."""
 
@@ -47,6 +65,8 @@ class LLMProvider(Protocol):
     effort: str
 
     def complete(self, system: str, user: str, schema: dict[str, Any]) -> RawReply: ...
+
+    def research(self, system: str, user: str) -> ResearchReply: ...
 
 
 # --- Anthropic ----------------------------------------------------------------
@@ -69,6 +89,9 @@ class AnthropicProvider:
         self.messages = messages
         self.model = model
         self.effort = effort
+
+    def research(self, system: str, user: str) -> ResearchReply:
+        return _anthropic_research(system, user)
 
     def request(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
         """Keyword arguments for ``beta.messages.create``."""
@@ -130,6 +153,12 @@ REQUEST_TIMEOUT_MS = 120_000
 """Seconds to wait before each retry of a rate-limited or overloaded request."""
 
 
+def _anthropic_research(system: str, user: str) -> ResearchReply:
+    raise ProviderError(
+        "Web research currently needs the Gemini provider (SPINEDGE_LLM_PROVIDER=gemini)"
+    )
+
+
 class GeminiProvider:
     """Gemini via ``client.models.generate_content`` (``google-genai`` SDK).
 
@@ -164,19 +193,53 @@ class GeminiProvider:
         )
 
     def complete(self, system: str, user: str, schema: dict[str, Any]) -> RawReply:
+        return self._reply(self._generate(user, self.config(system, schema)))
+
+    def research(self, system: str, user: str) -> ResearchReply:
+        """Free-text answer grounded in Google Search, with the pages it used."""
+        from google.genai import types
+
+        config = types.GenerateContentConfig(
+            system_instruction=system,
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+        )
+        response = self._generate(user, config)
+        reply = self._reply(response)
+        if reply.stop == "refusal":
+            raise ProviderError(f"research refused ({reply.detail})")
+        candidates = getattr(response, "candidates", None) or []
+        meta = getattr(candidates[0], "grounding_metadata", None) if candidates else None
+        sources: list[WebSource] = []
+        seen: set[str] = set()
+        for chunk in getattr(meta, "grounding_chunks", None) or []:
+            web = getattr(chunk, "web", None)
+            url = getattr(web, "uri", None)
+            if url and url not in seen:
+                seen.add(url)
+                title = getattr(web, "title", None) or getattr(web, "domain", None) or url
+                sources.append(WebSource(title=str(title), url=str(url)))
+        queries = [str(q) for q in (getattr(meta, "web_search_queries", None) or [])]
+        return ResearchReply(
+            text=reply.text.strip(),
+            sources=sources,
+            queries=queries,
+            served_model=reply.served_model,
+        )
+
+    def _generate(self, contents: str, config: Any) -> Any:
+        """``generate_content`` with retries for rate limits, overload and network errors."""
         import httpx2  # the HTTP library google-genai uses
         from google.genai import errors
 
-        config = self.config(system, schema)
         for attempt, wait in enumerate((0.0, *RETRY_WAITS)):
             if wait:
                 log.warning("Gemini busy or rate limited; retrying in %.0fs", wait)
                 self.sleep(wait)
             try:
-                response = self.models.generate_content(
-                    model=self.model, contents=user, config=config
+                return self.models.generate_content(
+                    model=self.model, contents=contents, config=config
                 )
-                return self._reply(response)
             except errors.APIError as exc:
                 retryable = exc.code in RETRY_STATUS and attempt < len(RETRY_WAITS)
                 if not retryable:

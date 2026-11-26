@@ -22,6 +22,12 @@ class PromptTemplate:
     user: str
     uses_odds: bool = True
     """Whether the input includes bookmaker odds (set in the version's ``meta.json``)."""
+    uses_history: bool = False
+    """Whether the input lists each player's recent matches and earlier meetings."""
+    uses_web: bool = False
+    """Whether web research (Google Search) is gathered before upcoming matches."""
+    research: str | None = None
+    """Instructions for the web research step (``research.md``), when ``uses_web``."""
 
     @property
     def tag(self) -> str:
@@ -60,8 +66,16 @@ def load_template(version: str, root: Path = PROMPTS_DIR) -> PromptTemplate:
     user = (folder / "user.md").read_text(encoding="utf-8").strip()
     if "{context_json}" not in user:
         raise ValueError(f"{folder / 'user.md'} must contain the {{context_json}} placeholder")
+    research_path = folder / "research.md"
+    research = research_path.read_text(encoding="utf-8").strip() if research_path.exists() else None
     meta_path = folder / "meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     return PromptTemplate(
-        version=version, system=system, user=user, uses_odds=bool(meta.get("uses_odds", True))
+        version=version,
+        system=system,
+        user=user,
+        uses_odds=bool(meta.get("uses_odds", True)),
+        uses_history=bool(meta.get("uses_history", False)),
+        uses_web=bool(meta.get("uses_web", False)),
+        research=research,
     )

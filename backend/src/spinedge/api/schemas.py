@@ -39,6 +39,17 @@ class MatchSummary(BaseModel):
     )
     prob_source: Literal["model", "rating"] | None = None
     state: Literal["upcoming", "awaiting_result", "finished", "cancelled"] = "finished"
+    odds_a: float | None = Field(None, description="Best latest pre-start price for A")
+    odds_b: float | None = Field(None, description="Best latest pre-start price for B")
+    bookmakers: int | None = None
+    value_side: Literal["A", "B"] | None = Field(
+        None, description="Side the model rates 3+ points above the market with a positive return"
+    )
+    value_edge: float | None = Field(None, description="Model minus market for that side (points)")
+    value_price: float | None = Field(None, description="Best price for that side")
+    value_ev: float | None = Field(
+        None, description="Expected return per unit staked at that price"
+    )
 
 
 class MatchList(BaseModel):
@@ -244,3 +255,23 @@ class AnalystResponse(BaseModel):
     displayed_prob_a: float | None = None
     llm_adjustment_enabled: bool
     as_of_minutes: int
+    research: ResearchInfo | None = None
+    web_research_unavailable: str | None = Field(
+        None, description="Why web research can't run for this match (None = it can)"
+    )
+
+
+class WebSourceOut(BaseModel):
+    title: str
+    url: str
+
+
+class ResearchInfo(BaseModel):
+    """Web research gathered before the match (AI with Google Search). Unverified."""
+
+    status: str
+    searched_at: datetime
+    findings: str | None
+    sources: list[WebSourceOut]
+    queries: list[str]
+    error: str | None
