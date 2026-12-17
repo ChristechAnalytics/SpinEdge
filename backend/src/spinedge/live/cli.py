@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 import typer
 
-from spinedge.config import Settings, get_settings
+from spinedge.config import DATA_DIR, Settings, get_settings
 from spinedge.live.client import BudgetExceeded, OddsPapiClient, OddsPapiError, UsageLedger
 from spinedge.timeutils import utcnow
 
@@ -19,6 +19,42 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 wtt_app = typer.Typer(help="WTT men's singles history (results files).", no_args_is_help=True)
+
+
+@wtt_app.command("convert-results")
+def convert_results(
+    raw: Annotated[
+        Path, typer.Option(help="Folder of <event_id>.json results files from the collector.")
+    ] = DATA_DIR / "raw",
+    out: Annotated[Path, typer.Option(help="matches.csv to write.")] = DATA_DIR
+    / "wtt"
+    / "results_matches.csv",
+    names: Annotated[
+        Path, typer.Option(help="Optional event_id,name CSV to name the events.")
+    ] = DATA_DIR / "events_meta.csv",
+) -> None:
+    """Turn WTT official results files into a men's singles matches.csv."""
+    from spinedge.ingest.adapters.wtt_results import convert, load_event_names
+
+    if not raw.is_dir():
+        typer.secho(f"No folder {raw}. Run the collector's scan first.", fg="red", err=True)
+        raise typer.Exit(code=1)
+    report = convert(raw, out, load_event_names(names))
+    typer.secho(report.summary(), fg="green")
+    for reason, n in report.dropped.most_common():
+        typer.echo(f"  dropped {n}: {reason}")
+    worst = ", ".join(f"{e} ({n})" for e, n in report.dropped_by_event.most_common(5))
+    if worst:
+        typer.echo(f"  most dropped in events: {worst}")
+    if report.shared_names:
+        typer.secho(
+            f"  {len(report.shared_names)} names are used by more than one WTT player id "
+            "and will be merged into one player:",
+            fg="yellow",
+        )
+        for name, ids in list(report.shared_names.items())[:10]:
+            typer.echo(f"    {name}: ids {', '.join(sorted(ids))}")
+    typer.echo(f"Wrote {out}\nNext: `spinedge wtt import --matches {out}`")
 
 
 @wtt_app.command("import")

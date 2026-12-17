@@ -395,6 +395,9 @@ a licensed API). The synthetic and Setka data stay as **demo** data, labelled
 ```bash
 # 1. History: a WTT men's singles results file in the matches.csv format above
 uv run spinedge wtt import --matches path/to/wtt_mens_singles.csv [--odds odds.csv]
+#    or WTT official results files saved by scripts/spinedge_collect.py scan:
+uv run spinedge wtt convert-results   # data/raw/*.json -> data/wtt/results_matches.csv
+uv run spinedge wtt import --matches data/wtt/results_matches.csv
 uv run spinedge --db data/wtt/wtt.db backtest --out reports/wtt   # how good is the model?
 
 # 2. Live (backend/.env: ODDSPAPI_API_KEY=...)
@@ -404,6 +407,14 @@ uv run spinedge live predict   # trains on history + live results, predicts upco
 uv run spinedge live serve     # the API on the WTT data, then `npm run dev` in frontend/
 uv run spinedge live status    # budget, fixtures, players not linked to history
 ```
+
+`wtt convert-results` keeps individual men's singles only (no women's, doubles,
+youth or team rubbers), drops matches without a real start time (some 2021
+events only have `01/01/0001`) and anything the importer would reject, and
+reports what it dropped. Event names are not in the results files: name events
+in `data/events_meta.csv` (`event_id,name`), otherwise they show as
+"WTT event <id>, <venue>". `scripts/spinedge_collect.py` is a standalone script
+(`pip install requests brotli`); its own `build` writes `data/wtt_results.db`.
 
 **Finding the draws.** OddsPapi lists every WTT event as one tournament per
 draw, with inconsistent names (`WTT Contender Doha, MS`, `WTT Star Contender

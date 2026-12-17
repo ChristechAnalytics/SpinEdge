@@ -20,6 +20,7 @@ uv run spinedge demo                            # reset DB with synthetic data
 uv run spinedge backtest                        # walk-forward -> reports/latest/
 uv run spinedge serve                           # API on :8077 (demo data, synthetic predictions)
 uv run spinedge --db data/setka_2022.db backtest --out reports/setka_2022 --min-train-days 7 --warmup-days 3 --period W-MON   # real data
+uv run spinedge wtt convert-results              # WTT results JSON (data/raw, from scripts/spinedge_collect.py scan) -> data/wtt/results_matches.csv
 uv run spinedge wtt import --matches file.csv    # WTT history into data/wtt/wtt.db (player ids -> shared wtt: keys)
 uv run spinedge live sync | live predict | live serve | live status   # live WTT data (costs OddsPapi requests, except predict/serve/status)
 uv run spinedge analyst context <match_id> --predictions reports/synthetic/predictions.csv   # see the prompt, free
