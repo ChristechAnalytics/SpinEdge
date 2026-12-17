@@ -69,12 +69,12 @@ class Settings(BaseSettings):
     live_bookmaker: str = "sbobet"
     """Bookmaker whose prices are polled for upcoming matches. Check which books price
     a WTT event with `spinedge live check --tournament <id>`."""
-    live_history_bookmakers: str = "pinnacle,sbobet,1xbet"
+    live_history_bookmakers: str = "sbobet,1xbet,bet365"
     """Up to 3 bookmakers for the free historical odds of finished matches."""
     live_monthly_budget: int = 240
     """Billable requests SpinEdge may spend per calendar month (UTC). The free plan
     has 250; the rest is a safety margin."""
-    live_results_per_sync: int = 15
+    live_results_per_sync: int = 3
     """Most finished matches whose result is fetched per sync (1 request each)."""
     live_min_train_matches: int = 300
     """Finished matches needed before the model makes live predictions."""

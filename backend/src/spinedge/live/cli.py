@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -65,17 +65,30 @@ def import_wtt(
     """Load WTT history into the WTT database (re-running updates rows in place)."""
     from spinedge.db.session import get_engine, init_db, make_session_factory
     from spinedge.ingest.importer import CsvFormatError
-    from spinedge.live.history import import_history
+    from spinedge.live import wtt
+    from spinedge.live.history import fill_live_results, import_history
+    from spinedge.live.sync import LiveState, load_into_db
 
     settings = get_settings()
+    live = settings.live_dir
     engine = get_engine(settings.live_database_url)
     init_db(engine)
+    filled = 0
     try:
         with make_session_factory(engine)() as session:
-            prepared, reports = import_history(session, matches, odds, settings.live_dir)
+            prepared, reports = import_history(session, matches, odds, live)
+            if (live / "state.json").exists():
+                state = LiveState.load(live / "state.json")
+                aliases = wtt.load_aliases(live / "player_aliases.csv")
+                filled = fill_live_results(session, state, aliases, utcnow())
+                if filled:
+                    state.save()
+                    load_into_db(session, state, live)
     except CsvFormatError as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=1) from exc
+    if filled:
+        typer.secho(f"{filled} live matches got their result from this file.", fg="green")
     typer.echo(f"{prepared.rows} rows, {prepared.players} players -> {prepared.path}")
     for report in reports:
         typer.secho(report.summary(), fg="yellow" if report.rejects else "green")
@@ -281,17 +294,100 @@ def sync(
     typer.echo(f"Budget: {used} of {budget} requests used this month")
 
 
+@app.command("backfill-odds")
+def backfill_odds(
+    since: Annotated[
+        str, typer.Option(help="Earliest match date (YYYY-MM-DD) to find prices for.")
+    ] = "2025-01-01",
+    max_requests: Annotated[
+        int, typer.Option(help="Most billable requests to spend (1 per WTT men's singles draw).")
+    ] = 100,
+    fresh_listing: Annotated[
+        bool, typer.Option(help="Download the tournament list (1 request) instead of reusing one.")
+    ] = False,
+) -> None:
+    """Find bookmaker prices for past WTT matches and add them to the WTT history.
+
+    Re-run to continue: draws and fixtures already done are skipped. Price
+    history is free but slow (one fixture every 6 seconds); Ctrl+C is safe.
+    """
+    from spinedge.db.session import get_engine, init_db, make_session_factory
+    from spinedge.live import backfill, wtt
+
+    settings = get_settings()
+    live = settings.live_dir
+    start = datetime.fromisoformat(since)
+    state = backfill.BackfillState.load(live / "backfill_state.json")
+    with _client(settings) as client:
+        listing = (
+            None
+            if fresh_listing
+            else backfill.latest_saved_listing(live / "raw", DATA_DIR / "live" / "raw")
+        )
+        if listing is None:
+            listing = client.tournaments()
+        try:
+            report = backfill.fetch(
+                client,
+                state,
+                listing,
+                since=start,
+                now=utcnow(),
+                bookmakers=settings.live_history_bookmakers.split(","),
+                max_requests=max_requests,
+                log=typer.echo,
+            )
+        except KeyboardInterrupt:
+            state.save()
+            typer.secho("Stopped; progress saved. Re-run to continue.", fg="yellow")
+            raise typer.Exit(code=130) from None
+        used, budget = client.ledger.used(), client.ledger.budget
+
+    engine = get_engine(settings.live_database_url)
+    init_db(engine)
+    aliases = wtt.load_aliases(live / "player_aliases.csv")
+    with make_session_factory(engine)() as session:
+        backfill.load_odds(session, state, start, aliases, live / "backfill_odds.csv", report)
+
+    typer.secho(
+        f"{report.draws_fetched} draws fetched ({report.draws_left} left), "
+        f"{report.histories_fetched} price histories ({report.histories_left} left)",
+        fg="green",
+    )
+    for note in report.notes:
+        typer.secho(f"  note: {note}", fg="yellow")
+    total = report.linked + len(report.unlinked)
+    typer.echo(
+        f"Linked {report.linked} of {total} priced fixtures to WTT results; "
+        f"{report.odds_rows} odds rows"
+    )
+    if report.unlinked:
+        typer.echo("  not linked (often a name spelling; see player_aliases.csv):")
+        for line in report.unlinked[:10]:
+            typer.echo(f"    {line}")
+    for r in report.imports:
+        typer.secho(r.summary(), fg="yellow" if r.rejects else "green")
+        for rej in r.rejects[:5]:
+            typer.echo(f"  line {rej.line} [{rej.match_id}]: {rej.reason}")
+    typer.echo(f"Budget: {used} of {budget} requests used this month")
+    typer.echo(
+        "Next: `spinedge --db "
+        f"{settings.live_database_url.removeprefix('sqlite:///')} backtest --out reports/wtt`"
+    )
+
+
 @app.command()
 def predict() -> None:
     """Predict upcoming live matches and update predictions.csv (no API calls)."""
     from spinedge.db.queries import load_matches, load_odds_snapshots
     from spinedge.db.session import get_engine, make_session_factory
     from spinedge.features import build_features
+    from spinedge.live.history import drop_live_twins
     from spinedge.live.predict import predict_upcoming
 
     settings = get_settings()
     with make_session_factory(get_engine(settings.live_database_url))() as session:
-        matches = load_matches(session)
+        matches = drop_live_twins(load_matches(session))
         snaps = load_odds_snapshots(session)
     if matches.empty:
         typer.secho("The live database is empty. Run `spinedge live sync` first.", fg="red")

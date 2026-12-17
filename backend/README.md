@@ -398,7 +398,8 @@ uv run spinedge wtt import --matches path/to/wtt_mens_singles.csv [--odds odds.c
 #    or WTT official results files saved by scripts/spinedge_collect.py scan:
 uv run spinedge wtt convert-results   # data/raw/*.json -> data/wtt/results_matches.csv
 uv run spinedge wtt import --matches data/wtt/results_matches.csv
-uv run spinedge --db data/wtt/wtt.db backtest --out reports/wtt   # how good is the model?
+uv run spinedge live backfill-odds --since 2025-01-01   # past bookmaker prices (see below)
+uv run spinedge --db data/wtt/wtt.db backtest --out reports/wtt   # model vs Elo and the market
 
 # 2. Live (backend/.env: ODDSPAPI_API_KEY=...)
 uv run spinedge live check     # lists the WTT men's singles draws on now; tests one
@@ -415,6 +416,35 @@ reports what it dropped. Event names are not in the results files: name events
 in `data/events_meta.csv` (`event_id,name`), otherwise they show as
 "WTT event <id>, <venue>". `scripts/spinedge_collect.py` is a standalone script
 (`pip install requests brotli`); its own `build` writes `data/wtt_results.db`.
+
+**Past odds (`live backfill-odds`).** The results files have no prices, so
+without them the backtest can only compare the model with Elo. OddsPapi keeps
+past fixtures: the backfill asks `/fixtures` once per men's singles draw over
+the whole window (draw ids are reused every year, so about 84 requests cover
+everything; `--max-requests`, default 100, caps it), then the free
+`/historical-odds` for every finished fixture (one every 6 seconds, so a long
+window takes hours). Each fixture is linked to its results match (same two
+players, start within 36 hours; prices flipped if the players are listed the
+other way round), and prices from after the results match's start are left
+out. Progress is kept in `data/wtt/backfill_state.json`: Ctrl+C is safe, and
+re-running continues. Unlinked fixtures are listed (usually a spelling for
+`player_aliases.csv`). Price history comes from `SPINEDGE_LIVE_HISTORY_BOOKMAKERS`
+(default `sbobet,1xbet,bet365`; Pinnacle has no WTT prices).
+
+**Keeping history fresh.** Results files are the record of results; live
+sync only fetches a few (`SPINEDGE_LIVE_RESULTS_PER_SYNC`, 3) so its requests
+go to odds. Every week or so:
+
+```bash
+python scripts/spinedge_collect.py scan --start <last id + 1> --end <last id + 100>
+uv run spinedge wtt convert-results
+uv run spinedge wtt import --matches data/wtt/results_matches.csv   # also settles live matches
+uv run spinedge live predict
+```
+
+When a match exists both as a live OddsPapi fixture and in the results files,
+training uses the results copy only, and `wtt import` copies the result onto
+the live fixture so its prediction settles on the track record.
 
 **Finding the draws.** OddsPapi lists every WTT event as one tournament per
 draw, with inconsistent names (`WTT Contender Doha, MS`, `WTT Star Contender
@@ -434,7 +464,7 @@ lists live players with no history.
 
 **One sync** with one event on costs about 1 (`/tournaments`) + 1 per draw
 (`/fixtures`) + 1 per 5 draws (`/odds-by-tournaments`) + up to
-`SPINEDGE_LIVE_RESULTS_PER_SYNC` (15) results. Opening and closing prices of
+`SPINEDGE_LIVE_RESULTS_PER_SYNC` (3) results. Opening and closing prices of
 finished matches (`/historical-odds`) are free. Several syncs a day during an
 event fit the free plan.
 

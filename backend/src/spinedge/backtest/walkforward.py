@@ -44,6 +44,9 @@ class WalkForwardConfig:
     """Days of history required before the first test period."""
     warmup_days: int = 30
     """Initial days excluded from training while ratings settle."""
+    min_train_matches: int = 500
+    """Test periods whose training set is smaller are skipped (a tiny training set
+    gives near-certain probabilities and a meaningless score)."""
     period: str = "MS"
     """Pandas frequency for test-period boundaries (``MS`` = month start)."""
     models: dict[str, LGBMConfig] = field(default_factory=_default_models)
@@ -86,7 +89,7 @@ def walk_forward(features: pd.DataFrame, config: WalkForwardConfig | None = None
         test = features[
             (features["start_time"] >= fold.test_start) & (features["start_time"] < fold.test_end)
         ]
-        if test.empty or train.empty:
+        if test.empty or len(train) < max(cfg.min_train_matches, 1):
             continue
         # The core guarantee of walk-forward validation.
         assert train["start_time"].max() < test["start_time"].min()

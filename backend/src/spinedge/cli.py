@@ -147,10 +147,11 @@ def features(
 
     from spinedge.db.queries import load_matches, load_odds_snapshots
     from spinedge.features import build_features
+    from spinedge.live.history import drop_live_twins
 
     engine = get_engine()
     with make_session_factory(engine)() as session:
-        matches = load_matches(session)
+        matches = drop_live_twins(load_matches(session))
         snaps = load_odds_snapshots(session)
     if matches.empty:
         typer.secho("No matches in the database. Run `spinedge import` first.", fg="red")
@@ -188,6 +189,9 @@ def backtest(
     calibration: Annotated[str, typer.Option(help="platt | isotonic | none.")] = "platt",
     min_train_days: Annotated[int, typer.Option(help="History before the first fold.")] = 90,
     warmup_days: Annotated[int, typer.Option(help="Initial days never used for training.")] = 30,
+    min_train_matches: Annotated[
+        int, typer.Option(help="Skip test periods with fewer training matches than this.")
+    ] = 500,
     period: Annotated[
         str, typer.Option(help="Test-period length: MS = monthly, W-MON = weekly.")
     ] = "MS",
@@ -199,6 +203,7 @@ def backtest(
     from spinedge.backtest.walkforward import WalkForwardConfig
     from spinedge.db.queries import load_matches, load_odds_snapshots
     from spinedge.features import build_features
+    from spinedge.live.history import drop_live_twins
 
     if price_source not in ("best", "average"):
         raise typer.BadParameter("price-source must be 'best' or 'average'")
@@ -206,7 +211,7 @@ def backtest(
         raise typer.BadParameter("calibration must be 'platt', 'isotonic' or 'none'")
 
     with make_session_factory(get_engine())() as session:
-        matches = load_matches(session)
+        matches = drop_live_twins(load_matches(session))
         snaps = load_odds_snapshots(session)
     if matches.empty:
         typer.secho("No matches in the database. Run `spinedge import` first.", fg="red")
@@ -224,6 +229,7 @@ def backtest(
         WalkForwardConfig(
             min_train_days=min_train_days,
             warmup_days=warmup_days,
+            min_train_matches=min_train_matches,
             period=period,
             models=default_models(calibration, has_odds=has_odds),  # type: ignore[arg-type]
         ),
