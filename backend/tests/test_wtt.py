@@ -68,7 +68,9 @@ def test_is_mens_singles(name: str, expected: bool) -> None:
 
 
 def test_one_mens_singles_draw_per_event_in_the_real_listing() -> None:
-    saved = sorted(Path("data/live/raw").glob("*/*tournaments_sportId-25.json"))
+    saved = sorted(
+        (Path(__file__).parents[1] / "data" / "live" / "raw").glob("*/*tournaments_sportId-25.json")
+    )
     if not saved:
         pytest.skip("no saved /tournaments response on this machine")
     rows = json.loads(saved[-1].read_text(encoding="utf-8"))
