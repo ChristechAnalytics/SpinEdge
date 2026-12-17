@@ -53,7 +53,7 @@ export default function AboutPage() {
 
       <Section icon={<Scale className="h-5 w-5" aria-hidden />} title="2. The bookmaker's margin">
         <p>
-          A real price from Czech Liga Pro: 1.75 vs 2.09. That&apos;s 57.1% + 47.8% = 104.9%. The extra 4.9% is the margin: both
+          An example price for a WTT match: 1.75 vs 2.09. That&apos;s 57.1% + 47.8% = 104.9%. The extra 4.9% is the margin: both
           players are priced slightly worse than their real chances, so the bookmaker profits whoever wins. SpinEdge removes the
           margin before comparing, so &ldquo;market&rdquo; chances always add up to 100%.
         </p>
@@ -93,12 +93,13 @@ export default function AboutPage() {
 
       <Section icon={<Brain className="h-5 w-5" aria-hidden />} title="5. Where SpinEdge's chances come from">
         <p>
-          A machine-learning model combines everything known before the first serve: both players&apos; ratings, recent form over
+          A machine-learning model, trained on past WTT men&apos;s singles results, combines everything known before the first
+          serve: both players&apos; ratings, recent form over
           5, 10 and 20 matches, sets won, matches already played that day, rest, head-to-head and the opening odds. Its outputs are
           calibrated, so a stated 60% should win about 60% of the time.
         </p>
         <p>
-          When the model hasn&apos;t seen enough results yet (for example with a new league), SpinEdge shows a{" "}
+          When the model hasn&apos;t seen enough results yet (for example a player new to the tour), SpinEdge shows a{" "}
           <strong className="text-text">rating estimate</strong> instead, labels it, and doesn&apos;t flag value on it.
         </p>
       </Section>
@@ -107,11 +108,11 @@ export default function AboutPage() {
         <p>
           For any match you can run an AI analysis (Google Gemini). It reads the odds and line movement, both players&apos; last 10
           matches and their meetings, and for upcoming live matches it first searches the web for news (injuries, withdrawals,
-          schedule changes) and cites its sources.
+          schedule changes, world ranking) and cites its sources.
         </p>
         <p>
-          It must not invent anything, it&apos;s labelled AI-generated, and it never changes SpinEdge&apos;s number. Web coverage of
-          these leagues is thin, and betting-tip sites are ignored. Treat web findings as leads to check, not facts.
+          It must not invent anything, it&apos;s labelled AI-generated, and it never changes SpinEdge&apos;s number. Coverage of
+          early rounds and qualifying is thin, and betting-tip sites are ignored. Treat web findings as leads to check, not facts.
         </p>
       </Section>
 
@@ -130,12 +131,12 @@ export default function AboutPage() {
 
       <Section icon={<BarChart3 className="h-5 w-5" aria-hidden />} title="8. Data, privacy and risk">
         <p>
-          Match data and odds come from licensed APIs or openly published datasets; SpinEdge doesn&apos;t scrape websites. Demo data
-          is simulated and labelled. Tracked bets and follows are stored in your browser; there are no accounts.
+          Match data and odds come from licensed APIs or openly published datasets; SpinEdge doesn&apos;t scrape websites. SpinEdge covers WTT men&apos;s singles only; demo data
+          is labelled &ldquo;not WTT&rdquo;. Tracked bets and follows are stored in your browser; there are no accounts.
         </p>
         <p>
-          Table tennis leagues with many daily matches have a history of integrity problems. Sharp, unexplained line moves are
-          flagged: be extra careful with those matches. Gamble responsibly, only with money you can afford to lose. 18+.
+          Sharp, unexplained line moves are flagged, even on the WTT tour: be extra careful with those matches, and with
+          early rounds and qualifying, where markets are thinner. Gamble responsibly, only with money you can afford to lose. 18+.
         </p>
       </Section>
 

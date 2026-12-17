@@ -158,6 +158,9 @@ function hostname(url: string): string {
   }
 }
 
+/** Prompt versions that include web research. */
+const WEB_PROMPTS = new Set(["analyst/v3", "analyst/v4"]);
+
 function Research({ research, unavailable }: { research: ResearchInfo | null; unavailable: string | null }) {
   if (!research) {
     return (
@@ -224,7 +227,7 @@ function Analysis({
 
       <p className="text-[15px] leading-relaxed text-text">{view.summary}</p>
 
-      {data.prompt_version === "analyst/v3" && <Research research={data.research} unavailable={data.web_research_unavailable} />}
+      {WEB_PROMPTS.has(data.prompt_version) && <Research research={data.research} unavailable={data.web_research_unavailable} />}
 
       <section>
         <Heading>What the market says</Heading>

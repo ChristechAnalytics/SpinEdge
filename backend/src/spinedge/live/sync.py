@@ -1,9 +1,12 @@
 """One live sync: fixtures, current odds, results and price history.
 
-Steps (billable requests in brackets, assuming one configured tournament):
+Steps (billable requests in brackets):
 
-1. ``/fixtures`` for yesterday to the day after tomorrow [1 per tournament].
-2. ``/odds-by-tournaments``: current prices of every upcoming match [1].
+0. ``/tournaments``: find the WTT men's singles draws being played now [1]
+   (skipped when tournaments are set by hand). Draws seen in the last few days
+   are kept, so their finished matches still get results.
+1. ``/fixtures`` for yesterday to the day after tomorrow [1 per draw].
+2. ``/odds-by-tournaments``: current prices of every upcoming match [1 per 5 draws].
 3. ``/scores`` for a few finished matches [``live_results_per_sync``]. Matches
    that SpinEdge made a prediction for come first, so the live track record
    gets graded before anything else.
@@ -34,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from spinedge.db.models import Match
 from spinedge.ingest.importer import ImportReport, import_matches, import_odds
-from spinedge.live import parse
+from spinedge.live import parse, wtt
 from spinedge.live.client import BudgetExceeded, OddsPapiClient, OddsPapiError
 from spinedge.timeutils import utcnow
 
@@ -44,6 +47,10 @@ MATCH_FIELDS = (
 )  # fmt: skip
 ODDS_FIELDS = ("match_id", "bookmaker", "odds_a", "odds_b", "captured_at", "kind")
 MAX_RESULT_ATTEMPTS = 2
+RECENT_DRAW_DAYS = 3
+"""Keep following a draw this many days after its last fixture (results come late)."""
+ODDS_BATCH = 5
+"""Most tournaments per ``/odds-by-tournaments`` call."""
 
 
 @dataclass
@@ -72,6 +79,16 @@ class LiveState:
 
     def start(self, fixture_id: str) -> datetime:
         return datetime.fromisoformat(self.fixtures[fixture_id]["start_time"])
+
+    def recent_tournaments(self, now: datetime) -> list[int]:
+        """Draws with a fixture in the last :data:`RECENT_DRAW_DAYS` days."""
+        since = now - timedelta(days=RECENT_DRAW_DAYS)
+        seen: dict[int, None] = {}
+        for f in self.fixtures.values():
+            tid = f.get("tournament_id")
+            if tid is not None and datetime.fromisoformat(f["start_time"]) >= since:
+                seen[int(tid)] = None
+        return list(seen)
 
 
 @dataclass
@@ -111,7 +128,7 @@ def fetch(
     client: OddsPapiClient,
     state: LiveState,
     *,
-    tournaments: list[int],
+    tournaments: list[int] | None,
     bookmaker: str,
     history_bookmakers: list[str],
     max_results: int,
@@ -119,7 +136,10 @@ def fetch(
     now: datetime | None = None,
     log: Callable[[str], None] = lambda _: None,
 ) -> SyncReport:
-    """Call the API and update ``state``. Stops cleanly when the budget runs out."""
+    """Call the API and update ``state``. Stops cleanly when the budget runs out.
+
+    With ``tournaments`` empty or None the WTT men's singles draws are discovered.
+    """
     now = now or utcnow()
     report = SyncReport()
     priority = priority or set()
@@ -128,6 +148,13 @@ def fetch(
         usage = parse.account_usage(client.account())
         if usage is not None:
             client.ledger.observe_server_count(usage[0])
+
+        if not tournaments:
+            active = wtt.mens_singles_ids(client.tournaments())
+            tournaments = list(dict.fromkeys([*active, *state.recent_tournaments(now)]))
+            log(f"WTT men's singles draws: {len(active)} active, {len(tournaments)} followed")
+            if not tournaments:
+                report.notes.append("no WTT men's singles event is on right now")
 
         # 1. Fixtures around today.
         for tid in tournaments:
@@ -142,8 +169,11 @@ def fetch(
         state.save()
 
         # 2. Current prices for upcoming matches.
-        payload = client.odds_by_tournaments(tournaments, bookmaker)
-        for item in parse.fixtures_in_odds_payload(payload):
+        items = []
+        for i in range(0, len(tournaments), ODDS_BATCH):
+            batch = tournaments[i : i + ODDS_BATCH]
+            items += parse.fixtures_in_odds_payload(client.odds_by_tournaments(batch, bookmaker))
+        for item in items:
             fid = str(item.get("fixtureId"))
             if fid not in state.fixtures or state.start(fid) <= now:
                 continue
@@ -229,10 +259,14 @@ def fetch(
     return report
 
 
-def database_rows(state: LiveState) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def database_rows(
+    state: LiveState, aliases: dict[str, str] | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Match and odds rows for the importer: every fixture seen.
 
-    Finished matches without a result are written as scheduled (result pending).
+    Players get the shared ``wtt:`` name key (not OddsPapi's id), so they are the
+    same players as in imported WTT history. Finished matches without a result are
+    written as scheduled (result pending).
     """
     matches, odds = [], []
     for fid, f in state.fixtures.items():
@@ -242,8 +276,8 @@ def database_rows(state: LiveState) -> tuple[list[dict[str, Any]], list[dict[str
             "competition": f["competition"],
             "player_a": f["player_a"],
             "player_b": f["player_b"],
-            "player_a_id": f["player_a_id"],
-            "player_b_id": f["player_b_id"],
+            "player_a_id": wtt.player_id(f["player_a"], aliases),
+            "player_b_id": wtt.player_id(f["player_b"], aliases),
         }
         result = f.get("result")
         if f["status_id"] == parse.STATUS_CANCELLED:
@@ -273,7 +307,7 @@ def _write_csv(path: Path, fields: tuple[str, ...], rows: list[dict[str, Any]]) 
 
 def load_into_db(session: Session, state: LiveState, out_dir: Path) -> list[ImportReport]:
     """Write the CSVs, import them, and drop live matches no longer in them."""
-    matches, odds = database_rows(state)
+    matches, odds = database_rows(state, wtt.load_aliases(out_dir / "player_aliases.csv"))
     matches_csv, odds_csv = out_dir / "matches.csv", out_dir / "odds.csv"
     _write_csv(matches_csv, MATCH_FIELDS, matches)
     _write_csv(odds_csv, ODDS_FIELDS, odds)

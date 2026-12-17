@@ -99,7 +99,7 @@ def live_client(tmp_path: Path, write_csv: CsvWriter) -> Iterator[TestClient]:
         dataset_label="Live test",
         llm_provider="gemini",
         llm_model="fake-model",
-        llm_prompt_version="v3",
+        llm_prompt_version="v4",
         llm_log_dir=tmp_path / "logs",
     )
     with TestClient(create_app(settings)) as c:
@@ -185,4 +185,4 @@ def test_run_research_refuses_started_matches(live_client: TestClient) -> None:
 
     past = store.matches[store.matches["status"] == "completed"].iloc[0]
     with factory() as session, pytest.raises(ResearchNotAllowed):
-        run_research(session, FakeProvider(), load_template("v3"), past, now=utcnow())
+        run_research(session, FakeProvider(), load_template("v4"), past, now=utcnow())

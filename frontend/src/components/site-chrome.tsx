@@ -136,7 +136,8 @@ function ActiveNav() {
 function DatasetChip() {
   const { data } = useHealth();
   if (!data) return null;
-  const synthetic = data.dataset.toLowerCase().includes("synthetic");
+  const label = data.dataset.toLowerCase();
+  const synthetic = label.includes("demo") || label.includes("synthetic");
   return (
     <span
       className={cn(
@@ -149,7 +150,7 @@ function DatasetChip() {
         className={cn("h-1.5 w-1.5 rounded-full", data.live ? "animate-pulse bg-good" : synthetic ? "bg-warning" : "bg-text-3")}
         aria-hidden
       />
-      {data.live ? "Live data" : synthetic ? "Demo data" : data.dataset}
+      {data.live ? "WTT men's singles · live" : synthetic ? "Demo data · not WTT" : data.dataset}
     </span>
   );
 }

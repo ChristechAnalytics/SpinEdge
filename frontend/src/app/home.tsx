@@ -63,12 +63,12 @@ function Welcome({ onDismiss }: { onDismiss: () => void }) {
       >
         <X className="h-4 w-4" aria-hidden />
       </button>
-      <p className="text-sm font-medium text-good-text">Table tennis betting analytics</p>
+      <p className="text-sm font-medium text-good-text">WTT men&apos;s singles betting analytics</p>
       <h1 className="mt-2 max-w-2xl text-3xl font-semibold tracking-tight text-text sm:text-4xl">
         Bettors don&apos;t win by picking winners. They win when the price is wrong.
       </h1>
       <p className="mt-3 max-w-xl text-text-2">
-        SpinEdge puts a calibrated probability next to the bookmakers&apos; odds for every match, flags the gaps, and shows
+        SpinEdge puts a calibrated probability next to the bookmakers&apos; odds for every WTT men&apos;s singles match, flags the gaps, and shows
         its own track record so you can judge whether to trust it.
       </p>
       <ol className="mt-6 grid gap-3 sm:grid-cols-3">

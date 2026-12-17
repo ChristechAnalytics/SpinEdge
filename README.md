@@ -1,7 +1,7 @@
 # SpinEdge
 
-Table tennis betting analytics. SpinEdge puts a calibrated win probability next
-to the bookmakers' odds for every match, flags prices that look too generous
+Betting analytics for **WTT tour men's singles**. SpinEdge puts a calibrated win
+probability next to the bookmakers' odds for every match, flags prices that look too generous
 (value), explains each match with an AI analysis that reads the odds, both
 players' recent matches and the web, and keeps a public track record of every
 flagged bet so bettors can judge whether to trust it.
@@ -20,7 +20,7 @@ market.
 | 3.5 | LLM analyst layer (Gemini or Claude): structured, cached, logged analyses + adjustment toggle | ✅ built; first live run pending |
 | 4 | FastAPI endpoints and Next.js dashboard (incl. "Analyst view" panel) | ✅ first version (Docker setup still to update) |
 | Bettor app | Value flags, odds and line movement, tracked bets (units/ROI), track record with betting results, AI analysis with recent matches and web research ([journey](frontend/README.md#the-bettors-journey)) | ✅ built |
-| Live | Real fixtures, odds and results from the OddsPapi free plan, with a forward-test track record | ✅ built; needs a free key ([how](backend/README.md#live-data-oddspapi-free-plan)) |
+| WTT men's singles | Imported WTT history + live WTT fixtures, odds and results (OddsPapi free plan, draws found automatically), forward-test track record | ✅ built; needs your WTT results file and a free key ([how](backend/README.md#wtt-mens-singles-the-product)) |
 
 ## Repository layout
 
@@ -51,13 +51,15 @@ cd ../frontend && npm install && npm run dev   # UI on http://localhost:3000
 
 See [frontend/README.md](frontend/README.md) for the pages and the analyst view.
 
-Live data (free OddsPapi key in `backend/.env`):
+WTT men's singles (your results file, and a free OddsPapi key in `backend/.env`):
 
 ```bash
 cd backend
-uv run spinedge live check     # confirms the key (~4 of the 250 free monthly requests)
+uv run spinedge wtt import --matches path/to/wtt_mens_singles.csv
 uv run spinedge live sync      # then: live predict, live serve
 ```
+
+`spinedge serve` runs the app on demo data (labelled "not WTT").
 
 Using your own data:
 
@@ -70,8 +72,9 @@ uv run spinedge import --matches /path/matches.csv --odds /path/odds.csv
 
 | dataset | what | odds | licence |
 |---|---|---|---|
-| [`backend/datasets/setka_2022`](backend/datasets/setka_2022/README.md) | **real** Setka Cup results, 7,846 matches, June–July 2022 | no | CC0 |
-| synthetic (`spinedge synth`) | simulated year with known ground truth | yes | generated |
+| WTT men's singles (`spinedge wtt import` + live) | the product: your results file plus live OddsPapi data | live: yes | yours / OddsPapi terms |
+| [`backend/datasets/setka_2022`](backend/datasets/setka_2022/README.md) | demo: **real** Setka Cup results, 7,846 matches, June–July 2022 (not WTT) | no | CC0 |
+| synthetic (`spinedge synth`) | demo: simulated year with known ground truth | yes | generated |
 
 **Results on real data:** the model beats Elo by 0.0123 log loss per match
 (95% CI 0.008–0.017) and in every test week, and it is far better calibrated

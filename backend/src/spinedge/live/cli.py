@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections import Counter
 from datetime import timedelta
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -14,8 +15,45 @@ from spinedge.live.client import BudgetExceeded, OddsPapiClient, OddsPapiError, 
 from spinedge.timeutils import utcnow
 
 app = typer.Typer(
-    help="Live fixtures, odds and results (OddsPapi free plan).", no_args_is_help=True
+    help="Live WTT men's singles fixtures, odds and results (OddsPapi free plan).",
+    no_args_is_help=True,
 )
+wtt_app = typer.Typer(help="WTT men's singles history (results files).", no_args_is_help=True)
+
+
+@wtt_app.command("import")
+def import_wtt(
+    matches: Annotated[Path, typer.Option(help="WTT men's singles results (matches.csv format).")],
+    odds: Annotated[Path | None, typer.Option(help="Optional odds.csv for those matches.")] = None,
+) -> None:
+    """Load WTT history into the WTT database (re-running updates rows in place)."""
+    from spinedge.db.session import get_engine, init_db, make_session_factory
+    from spinedge.ingest.importer import CsvFormatError
+    from spinedge.live.history import import_history
+
+    settings = get_settings()
+    engine = get_engine(settings.live_database_url)
+    init_db(engine)
+    try:
+        with make_session_factory(engine)() as session:
+            prepared, reports = import_history(session, matches, odds, settings.live_dir)
+    except CsvFormatError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"{prepared.rows} rows, {prepared.players} players -> {prepared.path}")
+    for report in reports:
+        typer.secho(report.summary(), fg="yellow" if report.rejects else "green")
+        if report.rejects:
+            out = settings.live_dir / f"rejects_{Path(report.file).stem}.csv"
+            report.write_rejects(out)
+            for r in report.rejects[:5]:
+                typer.echo(f"  line {r.line} [{r.match_id}]: {r.reason}")
+            typer.echo(f"  all rejects written to {out}")
+    typer.echo(
+        "Next: `spinedge --db "
+        f"{settings.live_database_url.removeprefix('sqlite:///')} backtest --out reports/wtt` "
+        "to measure the model, then `spinedge live predict`."
+    )
 
 
 def _client(settings: Settings) -> OddsPapiClient:
@@ -45,14 +83,14 @@ def _shape(value: Any, depth: int = 0) -> str:
 @app.command()
 def check(
     tournament: Annotated[
-        int | None, typer.Option(help="Tournament to test (default: the first configured).")
+        int | None,
+        typer.Option(help="Tournament to test (default: the first WTT men's singles draw on now)."),
     ] = None,
 ) -> None:
     """Confirm the key works and what the free plan returns. Uses about 4 requests."""
-    from spinedge.live import parse
+    from spinedge.live import parse, wtt
 
     settings = get_settings()
-    tid = tournament or settings.tournament_ids[0]
     now = utcnow()
     with _client(settings) as client:
         typer.echo(f"Budget: {client.ledger.used()} of {client.ledger.budget} used this month")
@@ -75,6 +113,21 @@ def check(
                     f"  {t.get('tournamentId'):>6}  {t.get('categoryName', '')} / "
                     f"{t.get('tournamentName', '')}  (next 24h: {t.get('upcomingFixtures', 0)})"
                 )
+            draws = wtt.mens_singles_ids(tours)
+            names = {t.get("tournamentId"): t.get("tournamentName") for t in tours}
+            typer.secho(f"\nWTT men's singles draws on now: {len(draws)}", bold=True)
+            for d in draws:
+                typer.echo(f"  {d:>6}  {names.get(d)}")
+            candidates = settings.tournament_ids or draws
+            tid = tournament or (candidates[0] if candidates else None)
+            if tid is None:
+                typer.secho(
+                    "\nNo WTT men's singles event is on, so fixtures and odds were not "
+                    "checked. Try again during an event, or pass --tournament.",
+                    fg="yellow",
+                )
+                typer.echo(f"Budget: {client.ledger.used()} of {client.ledger.budget} used")
+                return
 
             fixtures = client.fixtures(tid, now - timedelta(days=1), now + timedelta(days=1))
             statuses = Counter(f.get("statusId") for f in fixtures)
@@ -226,6 +279,32 @@ def predict() -> None:
         )
 
 
+def unlinked_players(database_url: str) -> list[str]:
+    """Players in live matches who have no match in the imported WTT history."""
+    from spinedge.db.queries import load_matches
+    from spinedge.db.session import get_engine, init_db, make_session_factory
+
+    engine = get_engine(database_url)
+    init_db(engine)
+    with make_session_factory(engine)() as session:
+        matches = load_matches(session)
+    engine.dispose()
+    if matches.empty:
+        return []
+    live = matches["external_id"].astype(str).str.startswith("OP-")
+    if live.all():
+        return []  # no history imported: nothing to link to
+    history = set(matches.loc[~live, "player_a_id"]) | set(matches.loc[~live, "player_b_id"])
+    names: dict[int, str] = {}
+    for side in ("a", "b"):
+        for pid, name in zip(
+            matches.loc[live, f"player_{side}_id"], matches.loc[live, f"player_{side}"], strict=True
+        ):
+            if pid not in history:
+                names[int(pid)] = str(name)
+    return sorted(names.values())
+
+
 @app.command()
 def status() -> None:
     """Budget used this month and what the live data holds (no API calls)."""
@@ -243,6 +322,7 @@ def status() -> None:
         f"{sum(x.get('result') is not None for x in f)} with results, "
         f"{sum(x['status_id'] == 2 and x.get('result') is None for x in f)} finished without result"
     )
+    _report_unlinked_players(settings)
     log = settings.live_dir / "predictions_log.csv"
     if log.exists():
         from spinedge.live.predict import load_log
@@ -260,6 +340,21 @@ def serve(
     settings = get_settings()
     os.environ["SPINEDGE_DATABASE_URL"] = settings.live_database_url
     os.environ["SPINEDGE_PREDICTIONS_PATH"] = str(settings.live_dir / "predictions.csv")
-    os.environ.setdefault("SPINEDGE_DATASET_LABEL", "Live data (OddsPapi free plan)")
+    os.environ.setdefault("SPINEDGE_DATASET_LABEL", "WTT men's singles")
     get_settings.cache_clear()
     uvicorn.run("spinedge.api.main:app", host="127.0.0.1", port=port)
+
+
+def _report_unlinked_players(settings: Settings) -> None:
+    missing = unlinked_players(settings.live_database_url)
+    if missing:
+        typer.secho(
+            f"Live players with no match in the WTT history: {len(missing)} "
+            f"(new players, or a different spelling): {', '.join(missing[:10])}"
+            + (" ..." if len(missing) > 10 else ""),
+            fg="yellow",
+        )
+        typer.echo(
+            f"  Different spelling? Add 'name,alias_of' rows to "
+            f"{settings.live_dir / 'player_aliases.csv'} and run `spinedge live sync`."
+        )

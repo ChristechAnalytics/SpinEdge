@@ -8,8 +8,9 @@ Recharts. All data comes from the SpinEdge API.
 ## Run it
 
 ```bash
-# 1. API (from backend/): demo data on http://127.0.0.1:8077
-uv run spinedge serve            # or: uv run spinedge live serve   (live data)
+# 1. API (from backend/) on http://127.0.0.1:8077
+uv run spinedge live serve       # WTT men's singles (history + live)
+# or: uv run spinedge serve       # demo data, labelled "not WTT"
 
 # 2. Frontend (from frontend/)
 cp .env.example .env.local      # optional: NEXT_PUBLIC_API_URL, default http://127.0.0.1:8077

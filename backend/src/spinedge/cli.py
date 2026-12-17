@@ -301,8 +301,10 @@ from spinedge.analyst.cli import app as analyst_app  # noqa: E402
 app.add_typer(analyst_app, name="analyst")
 
 from spinedge.live.cli import app as live_app  # noqa: E402
+from spinedge.live.cli import wtt_app  # noqa: E402
 
 app.add_typer(live_app, name="live")
+app.add_typer(wtt_app, name="wtt")
 
 
 if __name__ == "__main__":

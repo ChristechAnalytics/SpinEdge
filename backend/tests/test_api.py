@@ -64,7 +64,7 @@ def client(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
         llm_provider="gemini",
         llm_model="fake-model",
         llm_log_dir=tmp / "logs",
-        llm_prompt_version="v3",
+        llm_prompt_version="v4",
     )
     with TestClient(create_app(settings)) as c:
         yield c
@@ -327,7 +327,7 @@ def test_v3_analysis_uses_odds_and_recent_matches(
     monkeypatch.setattr("spinedge.analyst.providers.make_provider", lambda *a, **k: Capture())
     done = client.get("/matches", params={"status": "completed", "limit": 1}).json()["items"][0]
     made = client.post(f"/analyst/{done['id']}").json()
-    assert made["prompt_version"] == "analyst/v3"
+    assert made["prompt_version"] == "analyst/v4"
     assert made["research"] is None and "live data" in made["web_research_unavailable"]
     ctx = json.loads(prompts[0].split("<match_data>")[1].split("</match_data>")[0])
     assert ctx["market"]["available"] is True

@@ -38,8 +38,9 @@ class Settings(BaseSettings):
     """Model id; empty means the provider default (gemini-3.6-flash / claude-opus-5-5)."""
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     """Claude effort level (Gemini uses its model default)."""
-    llm_prompt_version: str = "v3"
-    """Prompt folder under prompts/analyst/. v3 = bettor analysis with odds, recent
+    llm_prompt_version: str = "v4"
+    """Prompt folder under prompts/analyst/. v4 = WTT men's singles bettor analysis;
+    v3 = the same for any table tennis, with odds, recent
     matches and web research; v2 = fan preview without odds."""
     analyst_web_research: bool = True
     """Let v3 search the web (Gemini + Google Search) before upcoming live matches."""
@@ -53,37 +54,39 @@ class Settings(BaseSettings):
     # --- API (Phase 4) ---
     predictions_path: Path = BACKEND_DIR / "reports" / "synthetic" / "predictions.csv"
     """Walk-forward predictions served as the model's probabilities (from `spinedge backtest`)."""
-    dataset_label: str = "Synthetic data"
-    """Shown in the UI so nobody mistakes synthetic results for real ones."""
+    dataset_label: str = "Demo: simulated data, not WTT"
+    """Shown in the UI so nobody mistakes demo data for WTT data."""
 
     # --- Live data (OddsPapi free plan) ---
     oddspapi_api_key: SecretStr | None = Field(default=None, alias="ODDSPAPI_API_KEY")
     """Read from ODDSPAPI_API_KEY (environment or backend/.env)."""
-    live_dir: Path = DATA_DIR / "live"
-    """Live database, sync state, raw API responses and the prediction log."""
-    live_tournaments: str = "36349"
-    """Comma-separated OddsPapi tournament ids (max 5). 36349 = Czech Liga Pro."""
+    live_dir: Path = DATA_DIR / "wtt"
+    """WTT database (imported history + live data), sync state, raw API responses
+    and the prediction log."""
+    live_tournaments: str = ""
+    """Comma-separated OddsPapi tournament ids to follow instead of discovering the
+    WTT men's singles draws automatically (1 request per sync). Normally empty."""
     live_bookmaker: str = "sbobet"
-    """Bookmaker whose prices are polled for upcoming matches. Pinnacle doesn't price
-    Czech Liga Pro; SBOBET does, with the lowest margin of the books that do."""
-    live_history_bookmakers: str = "sbobet,1xbet,unibet"
+    """Bookmaker whose prices are polled for upcoming matches. Check which books price
+    a WTT event with `spinedge live check --tournament <id>`."""
+    live_history_bookmakers: str = "pinnacle,sbobet,1xbet"
     """Up to 3 bookmakers for the free historical odds of finished matches."""
     live_monthly_budget: int = 240
     """Billable requests SpinEdge may spend per calendar month (UTC). The free plan
     has 250; the rest is a safety margin."""
-    live_results_per_sync: int = 5
+    live_results_per_sync: int = 15
     """Most finished matches whose result is fetched per sync (1 request each)."""
     live_min_train_matches: int = 300
     """Finished matches needed before the model makes live predictions."""
 
     @property
     def live_database_url(self) -> str:
-        """SQLite database holding only the live data."""
-        return f"sqlite:///{(self.live_dir / 'live.db').as_posix()}"
+        """SQLite database with the WTT history and the live data."""
+        return f"sqlite:///{(self.live_dir / 'wtt.db').as_posix()}"
 
     @property
     def tournament_ids(self) -> list[int]:
-        """Configured live tournaments as integers."""
+        """Manually configured tournaments (empty: discover WTT men's singles draws)."""
         return [int(t) for t in self.live_tournaments.split(",") if t.strip()]
 
     @property

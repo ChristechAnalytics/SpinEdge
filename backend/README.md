@@ -354,7 +354,7 @@ other provider's results.
 The "Analyst view" panel on the match page arrives with the frontend in
 Phase 4. It will be labelled as AI-generated.
 
-### Bettor analysis with web research (prompt `analyst/v3`, the default)
+### Bettor analysis with web research (prompts `analyst/v3` and `analyst/v4`)
 
 v3 adds two inputs to the analysis:
 
@@ -372,76 +372,85 @@ v3 adds two inputs to the analysis:
   Turn it off with `SPINEDGE_ANALYST_WEB_RESEARCH=false`. Claude doesn't
   support it yet.
 
+**v4 (the default)** is v3 for WTT men's singles: the system prompt knows the
+tour and its tiers and is warier of thin markets (Feeder events, qualifying),
+and the research looks for world ranking, recent WTT results and doubles at the
+same event.
+
 The API also returns **value flags** on every match: the best price per player
 across bookmakers, and `value_side` / `value_ev` when the model (not a rating
 estimate) rates a player 3+ points above the margin-free market *and* the best
 price has a positive expected return (`GET /matches?value_only=true` sorts them
 by expected return).
 
-## Live data (OddsPapi free plan)
+## WTT men's singles (the product)
 
-Real upcoming matches, odds and results from the
-[OddsPapi](https://oddspapi.io) API, using its free plan (250 requests a
-month). It's a licensed API, not scraping. Everything goes into a separate
-database (`data/live/live.db`), so the synthetic and Setka data are untouched.
+SpinEdge covers **WTT tour men's singles only**: every tier (Feeder, Contender,
+Star Contender, Champions, Smash, Finals), qualifying included. Everything WTT
+lives in one database, `data/wtt/wtt.db`: the history you import plus live
+data from the [OddsPapi](https://oddspapi.io) free plan (250 requests a month,
+a licensed API). The synthetic and Setka data stay as **demo** data, labelled
+"not WTT" in the app.
 
 ```bash
-# backend/.env: ODDSPAPI_API_KEY=...   (free key from oddspapi.io/pricing)
-uv run spinedge live check     # ~4 requests: confirms the key and the response formats
-uv run spinedge live sync      # fixtures + odds + a few results -> live database
-uv run spinedge live predict   # model probabilities for upcoming matches (no API calls)
-uv run spinedge live serve     # the API on the live data, then `npm run dev` in frontend/
-uv run spinedge live status    # requests used this month (no API calls)
+# 1. History: a WTT men's singles results file in the matches.csv format above
+uv run spinedge wtt import --matches path/to/wtt_mens_singles.csv [--odds odds.csv]
+uv run spinedge --db data/wtt/wtt.db backtest --out reports/wtt   # how good is the model?
+
+# 2. Live (backend/.env: ODDSPAPI_API_KEY=...)
+uv run spinedge live check     # lists the WTT men's singles draws on now; tests one
+uv run spinedge live sync      # fixtures + odds + results of the draws being played
+uv run spinedge live predict   # trains on history + live results, predicts upcoming
+uv run spinedge live serve     # the API on the WTT data, then `npm run dev` in frontend/
+uv run spinedge live status    # budget, fixtures, players not linked to history
 ```
 
-**One sync** costs about 7 requests with one tournament:
+**Finding the draws.** OddsPapi lists every WTT event as one tournament per
+draw, with inconsistent names (`WTT Contender Doha, MS`, `WTT Star Contender
+Doha, Singles`, or just `WTT Contender Tunis` next to `…, Women`). Each sync
+spends 1 request on `/tournaments` and keeps the men's singles draws with
+fixtures now or soon (`live/wtt.py`), plus draws seen in the last 3 days so
+their results still arrive. `SPINEDGE_LIVE_TOURNAMENTS` pins ids by hand
+instead. Between events (e.g. the winter break) a sync just says no event is on.
 
-| step | endpoint | requests |
-|---|---|---|
-| fixtures from yesterday to the day after tomorrow | `/fixtures` | 1 per tournament |
-| current prices of every upcoming match | `/odds-by-tournaments` | 1 |
-| results of finished matches (predicted ones first) | `/scores` | up to `SPINEDGE_LIVE_RESULTS_PER_SYNC` (5) |
-| real opening and closing prices of matches with a result | `/historical-odds` | free |
+**One player, two sources.** OddsPapi writes "Lin, Yun-Ju", a results file
+may say "Lin Yun-Ju". Both become the key `wtt:ju lin yun` (accents, commas,
+hyphens and word order ignored), so history and live matches share one rating
+and one record; the file's spelling is kept for display. For the odd player
+whose spellings differ more than that (transliterations), add a row to
+`data/wtt/player_aliases.csv` (`name,alias_of`) and sync again; `live status`
+lists live players with no history.
 
-So one sync a day fits the free plan, with a small margin for `live check`.
+**One sync** with one event on costs about 1 (`/tournaments`) + 1 per draw
+(`/fixtures`) + 1 per 5 draws (`/odds-by-tournaments`) + up to
+`SPINEDGE_LIVE_RESULTS_PER_SYNC` (15) results. Opening and closing prices of
+finished matches (`/historical-odds`) are free. Several syncs a day during an
+event fit the free plan.
 
 **Safeguards**
 
-- **Budget.** Every billable call is counted in `data/live/usage.json`. Once
+- **Budget.** Every billable call is counted in `data/wtt/usage.json`. Once
   `SPINEDGE_LIVE_MONTHLY_BUDGET` (240) is reached, nothing more is sent
-  until the 1st of the next month (UTC). Failed calls are counted too,
-  because OddsPapi counts them.
+  until the 1st of the next month (UTC). Failed calls count too.
 - **Pacing.** Calls wait for each endpoint's minimum gap, because a
   rate-limited call still costs a request.
-- **Raw copies.** Every response is saved under `data/live/raw/`, so it can
+- **Raw copies.** Every response is saved under `data/wtt/raw/`, so it can
   be re-parsed without spending requests.
-- **Same validation as every source.** The sync writes `matches.csv` and
-  `odds.csv` and loads them with the normal importer. Odds captured after
-  the start are still rejected.
+- **Same validation as every source.** History and live data go through the
+  normal importer. Odds captured after the start are rejected.
 
 **Forward-test track record.** `live predict` writes each prediction to
-`data/live/predictions_log.csv` and freezes it when the match starts. The
-track record then only grades probabilities published *before* the match. It's
-a real forward test, not a backtest.
+`data/wtt/predictions_log.csv` and freezes it when the match starts, so the
+track record only grades probabilities published *before* the match.
 
 **Limits to expect**
 
-- **Few results.** A league like Czech Liga Pro plays well over 100 matches a
-  day, and each result costs a request, so only about 5 a day are fetched.
-  The model needs `SPINEDGE_LIVE_MIN_TRAIN_MATCHES` (300) results before it
-  predicts. Until then the UI shows upcoming matches with market odds only.
-  The free plan builds history slowly. If you need results faster, a paid
-  plan or a free results source would help.
-- **Bookmaker.** Pinnacle doesn't price Czech Liga Pro. Prices come from
-  SBOBET, the lowest-margin of the ~115 books that do (about 5%). Change it
-  with `SPINEDGE_LIVE_BOOKMAKER`.
-- **Thin price history.** The free historical odds often hold only a few
-  in-play prices, which are ignored. The pre-match prices SpinEdge records
-  at each sync are the main source, so the more often you sync, the better
-  the opening and closing lines.
-- **Confirmed with a real key (Nov 2026).** Winner market id 251, outcomes
-  251/252, tournament ids, the `/scores` shape (`scores.periods` with
-  `p1`…`p7`, `result`, `fulltime`), and the account's request count.
+- **History comes from you.** There is no free licensed WTT results dataset,
+  and SpinEdge doesn't scrape. Live results cost 1 request each, so the model
+  relies on the imported history; `live predict` needs 300 results in all.
+- **Bookmaker.** Prices are polled from `SPINEDGE_LIVE_BOOKMAKER` (default
+  SBOBET). During the first event, run `live check --tournament <id>` and
+  switch if another book prices WTT with a lower margin.
 - **Personal use.** OddsPapi's terms say the key is personal and the data
   can't be resold or redistributed.
 
